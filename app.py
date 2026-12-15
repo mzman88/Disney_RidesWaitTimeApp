@@ -424,7 +424,8 @@ async def update_ride(ride_id: str, payload: RideUpdate) -> dict[str, Any]:
                 if payload.alertEnabled is not None:
                     ride["alertEnabled"] = payload.alertEnabled
                 if payload.thresholdMinutes is not None:
-                    ride["thresholdMinutes"] = payload.thresholdMinutes
+                    snapped = max(5, min(300, round(payload.thresholdMinutes / 5) * 5))
+                    ride["thresholdMinutes"] = snapped
                     ride["wasBelowThreshold"] = False
                 save_state()
                 return {"ride": ride}
