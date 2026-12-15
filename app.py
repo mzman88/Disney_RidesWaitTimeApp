@@ -41,6 +41,7 @@ DEFAULT_STATE: dict[str, Any] = {
             "thresholdMinutes": 45,
             "lastAlertedAt": None,
             "wasBelowThreshold": False,
+            "lastStatus": None,
         }
     ],
 }
@@ -144,7 +145,7 @@ async def evaluate_alerts() -> None:
     cooldown_minutes = int(settings.get("cooldownMinutes", 45))
 
     state_changed = False
-    notifications_to_send: list[tuple[dict[str, Any], str, str, str, str]] = []
+    notifications_to_send: list[tuple[dict[str, Any] | None, str, str, str, str, str]] = []
 
     for ride in app_state["trackedRides"]:
         live = live_data_by_id.get(ride["id"])
@@ -153,6 +154,30 @@ async def evaluate_alerts() -> None:
 
         status = live.get("status")
         wait_time = live.get("queue", {}).get("STANDBY", {}).get("waitTime")
+        park_name = PARKS.get(ride["parkId"], "Walt Disney World")
+        ride_name = live.get("name") or ride["name"]
+
+        prev_status = ride.get("lastStatus")
+        if isinstance(status, str) and status != prev_status:
+            if prev_status == "DOWN" and status == "OPERATING" and topic:
+                wait_note = (
+                    f" (current wait: {int(wait_time)} min)"
+                    if isinstance(wait_time, (int, float))
+                    else ""
+                )
+                notifications_to_send.append(
+                    (
+                        None,
+                        server,
+                        topic,
+                        f"{ride_name} is back online!",
+                        f"{ride_name} at {park_name} is now OPERATING{wait_note}.",
+                        "white_check_mark,roller_coaster",
+                    )
+                )
+            ride["lastStatus"] = status
+            state_changed = True
+
         is_operating = status == "OPERATING" and isinstance(wait_time, (int, float))
         threshold = int(ride.get("thresholdMinutes", 45))
 
@@ -177,24 +202,25 @@ async def evaluate_alerts() -> None:
                 ride.get("lastAlertedAt"), cooldown_minutes
             )
             if should_alert and cooldown_elapsed(ride.get("lastAlertedAt"), cooldown_minutes):
-                park_name = PARKS.get(ride["parkId"], "Walt Disney World")
-                ride_name = live.get("name") or ride["name"]
                 title = f"{ride_name}: {int(wait_time)} min wait"
                 body = (
                     f"{ride_name} at {park_name} is now {int(wait_time)} min "
                     f"(target ≤ {threshold} min)."
                 )
-                notifications_to_send.append((ride, server, topic, title, body))
+                notifications_to_send.append(
+                    (ride, server, topic, title, body, "roller_coaster")
+                )
 
         if not was_below:
             ride["wasBelowThreshold"] = True
             state_changed = True
 
-    for ride, server_url, topic_name, title, body in notifications_to_send:
+    for alerted_ride, server_url, topic_name, title, body, tags in notifications_to_send:
         try:
-            await send_ntfy_notification(server_url, topic_name, title, body)
-            ride["lastAlertedAt"] = utc_now_iso()
-            state_changed = True
+            await send_ntfy_notification(server_url, topic_name, title, body, tags=tags)
+            if alerted_ride is not None:
+                alerted_ride["lastAlertedAt"] = utc_now_iso()
+                state_changed = True
         except Exception as exc:
             print(f"[ntfy] Failed to send alert: {exc}")
 
@@ -373,6 +399,7 @@ async def add_ride(payload: RideCreate) -> dict[str, Any]:
         "thresholdMinutes": payload.thresholdMinutes,
         "lastAlertedAt": None,
         "wasBelowThreshold": False,
+        "lastStatus": None,
     }
 
     async with state_lock:
