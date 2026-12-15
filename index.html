@@ -1170,6 +1170,15 @@
       container.replaceChildren(p);
     }
 
+    function formatChartDate(dateStr, weekdayStyle = 'short') {
+      if (!dateStr) return '';
+      const d = new Date(`${dateStr}T12:00:00`);
+      if (Number.isNaN(d.getTime())) return dateStr;
+      const weekday = d.toLocaleDateString('en-US', { weekday: weekdayStyle });
+      const monthDay = d.toLocaleDateString('en-US', { month: 'numeric', day: 'numeric' });
+      return `${weekday} ${monthDay}`;
+    }
+
     function renderHistoryCharts(payload) {
       lastHistoryPayload = payload;
       const theme = getCarbonTheme();
@@ -1219,7 +1228,7 @@
           .sort((a, b) => a.date.localeCompare(b.date) || (periodOrder[a.period] ?? 9) - (periodOrder[b.period] ?? 9))
           .map((item) => ({
             group: item.period,
-            key: item.date,
+            key: formatChartDate(item.date, 'long'),
             value: item.avgWait,
           }));
         chartInstances.weekly = new Charts.GroupedBarChart(mount, {
@@ -1240,11 +1249,13 @@
         renderEmptyChart(el.chartMonthly, 'monthly', 'No 30-day history recorded yet.');
       } else {
         const mount = createChartMount(el.chartMonthly, 'monthly');
-        const monthlyData = payload.monthlyAverages.map((item) => ({
-          group: 'Daily Average',
-          key: item.date,
-          value: item.avgWait,
-        }));
+        const monthlyData = [...payload.monthlyAverages]
+          .sort((a, b) => a.date.localeCompare(b.date))
+          .map((item) => ({
+            group: 'Daily Average',
+            key: formatChartDate(item.date, 'short'),
+            value: item.avgWait,
+          }));
         chartInstances.monthly = new Charts.SimpleBarChart(mount, {
           data: monthlyData,
           options: {
