@@ -7,13 +7,16 @@ from pathlib import Path
 from typing import Any
 
 import httpx
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Query
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
+
+from history_db import init_db, prune_old_history, query_ride_history, record_samples
 
 API_BASE = "https://api.themeparks.wiki/v1/entity"
 DATA_DIR = Path(os.getenv("DATA_DIR", "/app/data"))
 STATE_FILE = DATA_DIR / "state.json"
+HISTORY_DB = DATA_DIR / "history.db"
 POLL_INTERVAL_SECONDS = int(os.getenv("POLL_INTERVAL_SECONDS", "60"))
 
 PARKS = {
@@ -67,6 +70,8 @@ park_rides_cache: dict[str, list[dict[str, Any]]] = {}
 live_data_by_id: dict[str, dict[str, Any]] = {}
 last_poll_at: str | None = None
 last_poll_error: str | None = None
+last_history_recorded_at: datetime | None = None
+last_pruned_at: datetime | None = None
 app_state: dict[str, Any] = {}
 
 
@@ -222,8 +227,25 @@ async def poll_all_parks() -> None:
         last_poll_at = utc_now_iso()
         last_poll_error = None
 
+        now_utc = datetime.now(timezone.utc)
         async with state_lock:
             await evaluate_alerts()
+            global last_history_recorded_at, last_pruned_at
+            if (
+                last_history_recorded_at is None
+                or (now_utc - last_history_recorded_at).total_seconds() >= 55
+            ):
+                record_samples(
+                    HISTORY_DB, app_state["trackedRides"], live_data_by_id, now_utc
+                )
+                last_history_recorded_at = now_utc
+
+            if (
+                last_pruned_at is None
+                or (now_utc - last_pruned_at).total_seconds() >= 3600
+            ):
+                prune_old_history(HISTORY_DB)
+                last_pruned_at = now_utc
     except Exception as exc:
         last_poll_error = str(exc)
 
@@ -236,9 +258,12 @@ async def background_poller() -> None:
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
-    global app_state
+    global app_state, last_pruned_at
     app_state = load_state()
     save_state()
+    init_db(HISTORY_DB)
+    prune_old_history(HISTORY_DB)
+    last_pruned_at = datetime.now(timezone.utc)
     task = asyncio.create_task(background_poller())
     try:
         yield
@@ -340,24 +365,27 @@ async def add_ride(payload: RideCreate) -> dict[str, Any]:
     if payload.parkId not in PARKS:
         raise HTTPException(status_code=400, detail="Unsupported park ID")
 
+    new_ride = {
+        "id": payload.id,
+        "name": payload.name,
+        "parkId": payload.parkId,
+        "alertEnabled": payload.alertEnabled,
+        "thresholdMinutes": payload.thresholdMinutes,
+        "lastAlertedAt": None,
+        "wasBelowThreshold": False,
+    }
+
     async with state_lock:
         if any(r["id"] == payload.id for r in app_state["trackedRides"]):
             raise HTTPException(status_code=409, detail="Ride is already tracked")
 
-        app_state["trackedRides"].append(
-            {
-                "id": payload.id,
-                "name": payload.name,
-                "parkId": payload.parkId,
-                "alertEnabled": payload.alertEnabled,
-                "thresholdMinutes": payload.thresholdMinutes,
-                "lastAlertedAt": None,
-                "wasBelowThreshold": False,
-            }
-        )
+        app_state["trackedRides"].append(new_ride)
         save_state()
 
     await poll_all_parks()
+    async with state_lock:
+        if payload.id in live_data_by_id:
+            record_samples(HISTORY_DB, [new_ride], live_data_by_id)
     return await get_state()
 
 
@@ -391,3 +419,21 @@ async def delete_ride(ride_id: str) -> dict[str, Any]:
 async def refresh_now() -> dict[str, Any]:
     await poll_all_parks()
     return await get_state()
+
+
+@app.get("/api/history/{ride_id}")
+async def get_ride_history(
+    ride_id: str,
+    day: str = Query(default="today", pattern="^(today|yesterday)$"),
+) -> dict[str, Any]:
+    async with state_lock:
+        ride = next((r for r in app_state["trackedRides"] if r["id"] == ride_id), None)
+        if not ride:
+            raise HTTPException(status_code=404, detail="Tracked ride not found")
+        live = live_data_by_id.get(ride_id) or {}
+
+    history = query_ride_history(HISTORY_DB, ride_id, day=day)
+    history["rideName"] = live.get("name") or ride["name"]
+    history["parkName"] = PARKS.get(ride["parkId"], "Walt Disney World")
+    history["operatingHours"] = live.get("operatingHours") or []
+    return history
