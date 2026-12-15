@@ -86,6 +86,20 @@ def detect_operating_type(
     return None
 
 
+def any_ride_open(
+    tracked_rides: list[dict[str, Any]],
+    live_data_by_id: dict[str, dict[str, Any]],
+    now_utc: datetime | None = None,
+) -> bool:
+    """Return True if at least one tracked ride is currently within park open hours."""
+    now_local = (now_utc or datetime.now(timezone.utc)).astimezone(PARK_TZ)
+    for ride in tracked_rides:
+        live = live_data_by_id.get(ride["id"])
+        if live and detect_operating_type(live, now_local) is not None:
+            return True
+    return False
+
+
 def record_samples(
     db_path: Path,
     tracked_rides: list[dict[str, Any]],
@@ -112,6 +126,8 @@ def record_samples(
         wait_raw = live.get("queue", {}).get("STANDBY", {}).get("waitTime")
         wait_minutes = int(wait_raw) if isinstance(wait_raw, (int, float)) else None
         operating_type = detect_operating_type(live, now_local)
+        if operating_type is None:
+            continue
 
         rows.append(
             (
@@ -284,29 +300,6 @@ def query_ride_history(
             for row in monthly_rows
         ]
 
-        # 4. Weather series for target_date
-        weather_rows = conn.execute(
-            """
-            SELECT recorded_at, temp_f, precip_in, weather_code, condition, is_rain
-            FROM weather_history
-            WHERE local_date = ?
-            ORDER BY recorded_at ASC
-            """,
-            (target_date,),
-        ).fetchall()
-
-        weather_series = [
-            {
-                "time": row["recorded_at"],
-                "tempF": row["temp_f"],
-                "precipIn": row["precip_in"],
-                "weatherCode": row["weather_code"],
-                "condition": row["condition"],
-                "isRain": bool(row["is_rain"]),
-            }
-            for row in weather_rows
-        ]
-
         # Also fetch all open-hours samples (including DOWN) for target_date to compute weather correlation
         day_all_rows = conn.execute(
             """
@@ -319,6 +312,36 @@ def query_ride_history(
             """,
             (ride_id, target_date),
         ).fetchall()
+
+        # 4. Weather series for target_date, aligned to this ride's open-hours window
+        if day_all_rows:
+            open_start = day_all_rows[0]["recorded_at"]
+            open_end = day_all_rows[-1]["recorded_at"]
+            weather_rows = conn.execute(
+                """
+                SELECT recorded_at, temp_f, precip_in, weather_code, condition, is_rain
+                FROM weather_history
+                WHERE local_date = ?
+                  AND recorded_at >= ?
+                  AND recorded_at <= ?
+                ORDER BY recorded_at ASC
+                """,
+                (target_date, open_start, open_end),
+            ).fetchall()
+        else:
+            weather_rows = []
+
+        weather_series = [
+            {
+                "time": row["recorded_at"],
+                "tempF": row["temp_f"],
+                "precipIn": row["precip_in"],
+                "weatherCode": row["weather_code"],
+                "condition": row["condition"],
+                "isRain": bool(row["is_rain"]),
+            }
+            for row in weather_rows
+        ]
 
     weather_summary = compute_weather_summary(day_all_rows, weather_series)
 

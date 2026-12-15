@@ -12,6 +12,7 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
 from history_db import (
+    any_ride_open,
     init_db,
     prune_old_history,
     query_ride_history,
@@ -332,8 +333,10 @@ async def poll_all_parks() -> None:
                 prune_old_history(HISTORY_DB)
                 last_pruned_at = now_utc
 
+            is_open = any_ride_open(app_state["trackedRides"], live_data_by_id, now_utc)
+
         global last_weather_recorded_at
-        if (
+        if is_open and (
             last_weather_recorded_at is None
             or (now_utc - last_weather_recorded_at).total_seconds() >= WEATHER_INTERVAL_SECONDS
         ):
