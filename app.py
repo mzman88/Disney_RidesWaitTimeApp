@@ -364,24 +364,27 @@ async def add_ride(payload: RideCreate) -> dict[str, Any]:
     if payload.parkId not in PARKS:
         raise HTTPException(status_code=400, detail="Unsupported park ID")
 
+    new_ride = {
+        "id": payload.id,
+        "name": payload.name,
+        "parkId": payload.parkId,
+        "alertEnabled": payload.alertEnabled,
+        "thresholdMinutes": payload.thresholdMinutes,
+        "lastAlertedAt": None,
+        "wasBelowThreshold": False,
+    }
+
     async with state_lock:
         if any(r["id"] == payload.id for r in app_state["trackedRides"]):
             raise HTTPException(status_code=409, detail="Ride is already tracked")
 
-        app_state["trackedRides"].append(
-            {
-                "id": payload.id,
-                "name": payload.name,
-                "parkId": payload.parkId,
-                "alertEnabled": payload.alertEnabled,
-                "thresholdMinutes": payload.thresholdMinutes,
-                "lastAlertedAt": None,
-                "wasBelowThreshold": False,
-            }
-        )
+        app_state["trackedRides"].append(new_ride)
         save_state()
 
     await poll_all_parks()
+    async with state_lock:
+        if payload.id in live_data_by_id:
+            record_samples(HISTORY_DB, [new_ride], live_data_by_id)
     return await get_state()
 
 

@@ -368,6 +368,11 @@
       min-height: 22rem;
     }
 
+    .chart-mount {
+      width: 100%;
+      min-height: 22rem;
+    }
+
     .chart-empty {
       padding: 2rem 0;
       text-align: center;
@@ -1149,6 +1154,22 @@
       }
     }
 
+    function createChartMount(container, key) {
+      destroyChart(key);
+      const mount = document.createElement('div');
+      mount.className = 'chart-mount';
+      container.replaceChildren(mount);
+      return mount;
+    }
+
+    function renderEmptyChart(container, key, message) {
+      destroyChart(key);
+      const p = document.createElement('p');
+      p.className = 'chart-empty';
+      p.textContent = message;
+      container.replaceChildren(p);
+    }
+
     function renderHistoryCharts(payload) {
       lastHistoryPayload = payload;
       const theme = getCarbonTheme();
@@ -1157,17 +1178,16 @@
       renderOperatingWindows(payload.operatingHours);
 
       // 1. Daily Line Chart
-      destroyChart('daily');
-      el.chartDaily.innerHTML = '';
       if (!payload.dailySeries || payload.dailySeries.length === 0) {
-        el.chartDaily.innerHTML = '<p class="chart-empty">No OPERATING open-hours samples recorded for this day yet.</p>';
+        renderEmptyChart(el.chartDaily, 'daily', 'No OPERATING open-hours samples recorded for this day yet.');
       } else {
+        const mount = createChartMount(el.chartDaily, 'daily');
         const dailyData = payload.dailySeries.map((pt) => ({
           group: pt.operatingType || 'Operating',
           date: pt.time,
           value: pt.waitMinutes,
         }));
-        chartInstances.daily = new Charts.LineChart(el.chartDaily, {
+        chartInstances.daily = new Charts.LineChart(mount, {
           data: dailyData,
           options: {
             theme,
@@ -1184,17 +1204,16 @@
               },
             },
             curve: 'curveMonotoneX',
-            points: { radius: 2 },
+            points: { radius: 3 },
           },
         });
       }
 
       // 2. Weekly Grouped Bar Chart
-      destroyChart('weekly');
-      el.chartWeekly.innerHTML = '';
       if (!payload.weeklyAverages || payload.weeklyAverages.length === 0) {
-        el.chartWeekly.innerHTML = '<p class="chart-empty">No 7-day history recorded yet.</p>';
+        renderEmptyChart(el.chartWeekly, 'weekly', 'No 7-day history recorded yet.');
       } else {
+        const mount = createChartMount(el.chartWeekly, 'weekly');
         const periodOrder = { Morning: 0, Afternoon: 1, Evening: 2 };
         const weeklyData = [...payload.weeklyAverages]
           .sort((a, b) => a.date.localeCompare(b.date) || (periodOrder[a.period] ?? 9) - (periodOrder[b.period] ?? 9))
@@ -1203,7 +1222,7 @@
             key: item.date,
             value: item.avgWait,
           }));
-        chartInstances.weekly = new Charts.GroupedBarChart(el.chartWeekly, {
+        chartInstances.weekly = new Charts.GroupedBarChart(mount, {
           data: weeklyData,
           options: {
             theme,
@@ -1217,17 +1236,16 @@
       }
 
       // 3. Monthly Daily Average Bar Chart
-      destroyChart('monthly');
-      el.chartMonthly.innerHTML = '';
       if (!payload.monthlyAverages || payload.monthlyAverages.length === 0) {
-        el.chartMonthly.innerHTML = '<p class="chart-empty">No 30-day history recorded yet.</p>';
+        renderEmptyChart(el.chartMonthly, 'monthly', 'No 30-day history recorded yet.');
       } else {
+        const mount = createChartMount(el.chartMonthly, 'monthly');
         const monthlyData = payload.monthlyAverages.map((item) => ({
           group: 'Daily Average',
           key: item.date,
           value: item.avgWait,
         }));
-        chartInstances.monthly = new Charts.SimpleBarChart(el.chartMonthly, {
+        chartInstances.monthly = new Charts.SimpleBarChart(mount, {
           data: monthlyData,
           options: {
             theme,
