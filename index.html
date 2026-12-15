@@ -139,6 +139,22 @@
       margin-bottom: 1rem;
     }
 
+    .card-header > div {
+      min-width: 0;
+    }
+
+    .card-header .cds--tag {
+      flex-shrink: 0;
+      max-inline-size: none;
+    }
+
+    .card-header .cds--tag__label {
+      max-inline-size: none;
+      overflow: visible;
+      text-overflow: clip;
+      white-space: nowrap;
+    }
+
     .park-label {
       font-size: 0.75rem;
       letter-spacing: 0.32px;
