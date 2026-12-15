@@ -11,9 +11,19 @@ from fastapi import FastAPI, HTTPException, Query
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
-from history_db import init_db, prune_old_history, query_ride_history, record_samples
+from history_db import (
+    init_db,
+    prune_old_history,
+    query_ride_history,
+    record_samples,
+    record_weather,
+)
 
 API_BASE = "https://api.themeparks.wiki/v1/entity"
+OPEN_METEO_URL = "https://api.open-meteo.com/v1/forecast"
+WDW_LAT = 28.3852
+WDW_LON = -81.5639
+WEATHER_INTERVAL_SECONDS = int(os.getenv("WEATHER_INTERVAL_SECONDS", "900"))
 DATA_DIR = Path(os.getenv("DATA_DIR", "/app/data"))
 STATE_FILE = DATA_DIR / "state.json"
 HISTORY_DB = DATA_DIR / "history.db"
@@ -72,6 +82,7 @@ live_data_by_id: dict[str, dict[str, Any]] = {}
 last_poll_at: str | None = None
 last_poll_error: str | None = None
 last_history_recorded_at: datetime | None = None
+last_weather_recorded_at: datetime | None = None
 last_pruned_at: datetime | None = None
 app_state: dict[str, Any] = {}
 
@@ -228,6 +239,54 @@ async def evaluate_alerts() -> None:
         save_state()
 
 
+def classify_weather_code(code: int | None, precip_in: float | None) -> tuple[str, bool]:
+    has_precip = isinstance(precip_in, (int, float)) and precip_in > 0
+    if code is not None:
+        if code >= 95:
+            return "Storm", True
+        if (51 <= code <= 67) or (80 <= code <= 82):
+            return "Rain", True
+        if code in (71, 73, 75, 77, 85, 86):
+            return "Ice / Snow", True
+    if has_precip:
+        return "Rain", True
+    if code is not None and code >= 2:
+        return "Cloudy", False
+    return "Clear", False
+
+
+async def fetch_and_record_weather(now_utc: datetime) -> None:
+    try:
+        params = {
+            "latitude": WDW_LAT,
+            "longitude": WDW_LON,
+            "current": "temperature_2m,precipitation,weather_code",
+            "temperature_unit": "fahrenheit",
+            "precipitation_unit": "inch",
+            "timezone": "America/New_York",
+        }
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            resp = await client.get(OPEN_METEO_URL, params=params)
+            resp.raise_for_status()
+            current = resp.json().get("current") or {}
+
+        temp_f = current.get("temperature_2m")
+        precip_in = current.get("precipitation")
+        weather_code = current.get("weather_code")
+        condition, is_rain = classify_weather_code(weather_code, precip_in)
+        record_weather(
+            HISTORY_DB,
+            temp_f=temp_f,
+            precip_in=precip_in,
+            weather_code=weather_code,
+            condition=condition,
+            is_rain=is_rain,
+            recorded_at_utc=now_utc,
+        )
+    except Exception as exc:
+        print(f"[weather] Failed to fetch Open-Meteo weather: {exc}")
+
+
 async def poll_all_parks() -> None:
     global last_poll_at, last_poll_error
 
@@ -272,6 +331,14 @@ async def poll_all_parks() -> None:
             ):
                 prune_old_history(HISTORY_DB)
                 last_pruned_at = now_utc
+
+        global last_weather_recorded_at
+        if (
+            last_weather_recorded_at is None
+            or (now_utc - last_weather_recorded_at).total_seconds() >= WEATHER_INTERVAL_SECONDS
+        ):
+            await fetch_and_record_weather(now_utc)
+            last_weather_recorded_at = now_utc
     except Exception as exc:
         last_poll_error = str(exc)
 
