@@ -102,21 +102,22 @@ async def send_ntfy_notification(
     title: str,
     message: str,
     tags: str = "roller_coaster",
-    priority: str = "default",
+    priority: int = 3,
 ) -> None:
     clean_server = server.strip().rstrip("/") or "https://ntfy.sh"
     clean_topic = topic.strip().lstrip("/")
     if not clean_topic:
         raise ValueError("ntfy topic is empty")
 
-    url = f"{clean_server}/{clean_topic}"
-    headers = {
-        "Title": title,
-        "Priority": priority,
-        "Tags": tags,
+    payload = {
+        "topic": clean_topic,
+        "title": title,
+        "message": message,
+        "tags": [t.strip() for t in tags.split(",") if t.strip()],
+        "priority": priority,
     }
     async with httpx.AsyncClient(timeout=10.0) as client:
-        resp = await client.post(url, content=message.encode("utf-8"), headers=headers)
+        resp = await client.post(clean_server, json=payload)
         resp.raise_for_status()
 
 
@@ -138,7 +139,7 @@ async def evaluate_alerts() -> None:
     cooldown_minutes = int(settings.get("cooldownMinutes", 45))
 
     state_changed = False
-    notifications_to_send: list[tuple[str, str, str, str]] = []
+    notifications_to_send: list[tuple[dict[str, Any], str, str, str, str]] = []
 
     for ride in app_state["trackedRides"]:
         live = live_data_by_id.get(ride["id"])
@@ -178,22 +179,22 @@ async def evaluate_alerts() -> None:
                     f"{ride_name} at {park_name} is now {int(wait_time)} min "
                     f"(target ≤ {threshold} min)."
                 )
-                notifications_to_send.append((server, topic, title, body))
-                ride["lastAlertedAt"] = utc_now_iso()
-                state_changed = True
+                notifications_to_send.append((ride, server, topic, title, body))
 
         if not was_below:
             ride["wasBelowThreshold"] = True
             state_changed = True
 
-    if state_changed:
-        save_state()
-
-    for server_url, topic_name, title, body in notifications_to_send:
+    for ride, server_url, topic_name, title, body in notifications_to_send:
         try:
             await send_ntfy_notification(server_url, topic_name, title, body)
+            ride["lastAlertedAt"] = utc_now_iso()
+            state_changed = True
         except Exception as exc:
             print(f"[ntfy] Failed to send alert: {exc}")
+
+    if state_changed:
+        save_state()
 
 
 async def poll_all_parks() -> None:
