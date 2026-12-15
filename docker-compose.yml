@@ -6,7 +6,7 @@ services:
     container_name: wdw-wait-tracker
     restart: unless-stopped
     ports:
-      - "8000:8000"
+      - "${APP_PORT:-8765}:8000"
     environment:
       - TZ=America/New_York
       - POLL_INTERVAL_SECONDS=60
