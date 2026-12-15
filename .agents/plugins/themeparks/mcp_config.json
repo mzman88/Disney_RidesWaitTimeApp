@@ -1,0 +1,7 @@
+{
+  "mcpServers": {
+    "themeparks": {
+      "serverUrl": "https://api.themeparks.wiki/mcp"
+    }
+  }
+}

@@ -1,0 +1,392 @@
+import asyncio
+import json
+import os
+from contextlib import asynccontextmanager
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+import httpx
+from fastapi import FastAPI, HTTPException
+from fastapi.responses import FileResponse
+from pydantic import BaseModel, Field
+
+API_BASE = "https://api.themeparks.wiki/v1/entity"
+DATA_DIR = Path(os.getenv("DATA_DIR", "/app/data"))
+STATE_FILE = DATA_DIR / "state.json"
+POLL_INTERVAL_SECONDS = int(os.getenv("POLL_INTERVAL_SECONDS", "60"))
+
+PARKS = {
+    "47f90d2c-e191-4239-a466-5892ef59a88b": "EPCOT",
+    "75ea578a-adc8-4116-a54d-dccb60765ef9": "Magic Kingdom",
+    "1c84a229-8862-4648-9c71-378ddd2c7693": "Animal Kingdom",
+    "288747d1-8b4f-4a64-867e-ea7c9b27bad8": "Hollywood Studios",
+}
+
+DEFAULT_STATE: dict[str, Any] = {
+    "settings": {
+        "ntfyServer": os.getenv("NTFY_SERVER", "https://ntfy.sh"),
+        "ntfyTopic": os.getenv("NTFY_TOPIC", ""),
+        "cooldownMinutes": int(os.getenv("COOLDOWN_MINUTES", "45")),
+    },
+    "trackedRides": [
+        {
+            "id": "e3549451-b284-453d-9c31-e3b1207abd79",
+            "name": "Guardians of the Galaxy: Cosmic Rewind",
+            "parkId": "47f90d2c-e191-4239-a466-5892ef59a88b",
+            "alertEnabled": False,
+            "thresholdMinutes": 45,
+            "lastAlertedAt": None,
+            "wasBelowThreshold": False,
+        }
+    ],
+}
+
+
+class SettingsUpdate(BaseModel):
+    ntfyServer: str = Field(default="https://ntfy.sh", max_length=200)
+    ntfyTopic: str = Field(default="", max_length=120)
+    cooldownMinutes: int = Field(default=45, ge=1, le=1440)
+
+
+class RideCreate(BaseModel):
+    id: str
+    name: str
+    parkId: str
+    alertEnabled: bool = False
+    thresholdMinutes: int = Field(default=45, ge=1, le=300)
+
+
+class RideUpdate(BaseModel):
+    alertEnabled: bool | None = None
+    thresholdMinutes: int | None = Field(default=None, ge=1, le=300)
+
+
+state_lock = asyncio.Lock()
+park_rides_cache: dict[str, list[dict[str, Any]]] = {}
+live_data_by_id: dict[str, dict[str, Any]] = {}
+last_poll_at: str | None = None
+last_poll_error: str | None = None
+app_state: dict[str, Any] = {}
+
+
+def load_state() -> dict[str, Any]:
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    if STATE_FILE.exists():
+        try:
+            with STATE_FILE.open("r", encoding="utf-8") as f:
+                loaded = json.load(f)
+            settings = {**DEFAULT_STATE["settings"], **loaded.get("settings", {})}
+            rides = loaded.get("trackedRides", DEFAULT_STATE["trackedRides"])
+            return {"settings": settings, "trackedRides": rides}
+        except Exception:
+            pass
+    return json.loads(json.dumps(DEFAULT_STATE))
+
+
+def save_state() -> None:
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    tmp_file = STATE_FILE.with_suffix(".tmp")
+    with tmp_file.open("w", encoding="utf-8") as f:
+        json.dump(app_state, f, indent=2)
+    tmp_file.replace(STATE_FILE)
+
+
+def utc_now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+async def send_ntfy_notification(
+    server: str,
+    topic: str,
+    title: str,
+    message: str,
+    tags: str = "roller_coaster",
+    priority: str = "default",
+) -> None:
+    clean_server = server.strip().rstrip("/") or "https://ntfy.sh"
+    clean_topic = topic.strip().lstrip("/")
+    if not clean_topic:
+        raise ValueError("ntfy topic is empty")
+
+    url = f"{clean_server}/{clean_topic}"
+    headers = {
+        "Title": title,
+        "Priority": priority,
+        "Tags": tags,
+    }
+    async with httpx.AsyncClient(timeout=10.0) as client:
+        resp = await client.post(url, content=message.encode("utf-8"), headers=headers)
+        resp.raise_for_status()
+
+
+def cooldown_elapsed(last_alerted_iso: str | None, cooldown_minutes: int) -> bool:
+    if not last_alerted_iso:
+        return True
+    try:
+        last_dt = datetime.fromisoformat(last_alerted_iso)
+        elapsed = (datetime.now(timezone.utc) - last_dt).total_seconds()
+        return elapsed >= cooldown_minutes * 60
+    except Exception:
+        return True
+
+
+async def evaluate_alerts() -> None:
+    settings = app_state["settings"]
+    topic = (settings.get("ntfyTopic") or "").strip()
+    server = (settings.get("ntfyServer") or "https://ntfy.sh").strip()
+    cooldown_minutes = int(settings.get("cooldownMinutes", 45))
+
+    state_changed = False
+    notifications_to_send: list[tuple[str, str, str, str]] = []
+
+    for ride in app_state["trackedRides"]:
+        live = live_data_by_id.get(ride["id"])
+        if not live:
+            continue
+
+        status = live.get("status")
+        wait_time = live.get("queue", {}).get("STANDBY", {}).get("waitTime")
+        is_operating = status == "OPERATING" and isinstance(wait_time, (int, float))
+        threshold = int(ride.get("thresholdMinutes", 45))
+
+        if not is_operating:
+            if ride.get("wasBelowThreshold"):
+                ride["wasBelowThreshold"] = False
+                state_changed = True
+            continue
+
+        is_below = wait_time <= threshold
+        was_below = bool(ride.get("wasBelowThreshold", False))
+
+        if not is_below:
+            if was_below:
+                ride["wasBelowThreshold"] = False
+                state_changed = True
+            continue
+
+        # Ride is operating and at or below threshold
+        if ride.get("alertEnabled") and topic:
+            should_alert = (not was_below) or cooldown_elapsed(
+                ride.get("lastAlertedAt"), cooldown_minutes
+            )
+            if should_alert and cooldown_elapsed(ride.get("lastAlertedAt"), cooldown_minutes):
+                park_name = PARKS.get(ride["parkId"], "Walt Disney World")
+                ride_name = live.get("name") or ride["name"]
+                title = f"{ride_name}: {int(wait_time)} min wait"
+                body = (
+                    f"{ride_name} at {park_name} is now {int(wait_time)} min "
+                    f"(target ≤ {threshold} min)."
+                )
+                notifications_to_send.append((server, topic, title, body))
+                ride["lastAlertedAt"] = utc_now_iso()
+                state_changed = True
+
+        if not was_below:
+            ride["wasBelowThreshold"] = True
+            state_changed = True
+
+    if state_changed:
+        save_state()
+
+    for server_url, topic_name, title, body in notifications_to_send:
+        try:
+            await send_ntfy_notification(server_url, topic_name, title, body)
+        except Exception as exc:
+            print(f"[ntfy] Failed to send alert: {exc}")
+
+
+async def poll_all_parks() -> None:
+    global last_poll_at, last_poll_error
+
+    async with state_lock:
+        unique_parks = sorted({r["parkId"] for r in app_state["trackedRides"]})
+
+    if not unique_parks:
+        last_poll_at = utc_now_iso()
+        last_poll_error = None
+        return
+
+    try:
+        async with httpx.AsyncClient(timeout=15.0) as client:
+            responses = await asyncio.gather(
+                *[client.get(f"{API_BASE}/{park_id}/live") for park_id in unique_parks]
+            )
+            for resp in responses:
+                resp.raise_for_status()
+                payload = resp.json()
+                for item in payload.get("liveData", []):
+                    live_data_by_id[item["id"]] = item
+
+        last_poll_at = utc_now_iso()
+        last_poll_error = None
+
+        async with state_lock:
+            await evaluate_alerts()
+    except Exception as exc:
+        last_poll_error = str(exc)
+
+
+async def background_poller() -> None:
+    while True:
+        await poll_all_parks()
+        await asyncio.sleep(POLL_INTERVAL_SECONDS)
+
+
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    global app_state
+    app_state = load_state()
+    save_state()
+    task = asyncio.create_task(background_poller())
+    try:
+        yield
+    finally:
+        task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
+
+
+app = FastAPI(title="WDW Ride Wait Time Tracker", lifespan=lifespan)
+
+
+@app.get("/")
+async def serve_index() -> FileResponse:
+    return FileResponse(Path(__file__).parent / "index.html")
+
+
+@app.get("/api/state")
+async def get_state() -> dict[str, Any]:
+    async with state_lock:
+        rides_with_live = []
+        for ride in app_state["trackedRides"]:
+            rides_with_live.append(
+                {
+                    **ride,
+                    "parkName": PARKS.get(ride["parkId"], "Walt Disney World"),
+                    "live": live_data_by_id.get(ride["id"]),
+                }
+            )
+        return {
+            "settings": app_state["settings"],
+            "trackedRides": rides_with_live,
+            "lastPollAt": last_poll_at,
+            "lastPollError": last_poll_error,
+            "pollIntervalSeconds": POLL_INTERVAL_SECONDS,
+        }
+
+
+@app.put("/api/settings")
+async def update_settings(payload: SettingsUpdate) -> dict[str, Any]:
+    async with state_lock:
+        app_state["settings"] = {
+            "ntfyServer": payload.ntfyServer.strip() or "https://ntfy.sh",
+            "ntfyTopic": payload.ntfyTopic.strip(),
+            "cooldownMinutes": payload.cooldownMinutes,
+        }
+        save_state()
+        return {"settings": app_state["settings"]}
+
+
+@app.post("/api/test-alert")
+async def send_test_alert() -> dict[str, str]:
+    async with state_lock:
+        server = app_state["settings"].get("ntfyServer", "https://ntfy.sh")
+        topic = (app_state["settings"].get("ntfyTopic") or "").strip()
+
+    if not topic:
+        raise HTTPException(status_code=400, detail="Please enter an ntfy topic first.")
+
+    try:
+        await send_ntfy_notification(
+            server=server,
+            topic=topic,
+            title="WDW Wait Tracker Test",
+            message="Notifications are working for this trip!",
+            tags="white_check_mark,roller_coaster",
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Failed to send ntfy alert: {exc}")
+
+    return {"status": "sent"}
+
+
+@app.get("/api/parks/{park_id}/rides")
+async def get_park_rides(park_id: str) -> dict[str, Any]:
+    if park_id not in PARKS:
+        raise HTTPException(status_code=404, detail="Unknown park ID")
+
+    if park_id not in park_rides_cache:
+        async with httpx.AsyncClient(timeout=15.0) as client:
+            resp = await client.get(f"{API_BASE}/{park_id}/children")
+            resp.raise_for_status()
+            data = resp.json()
+            rides = [
+                {"id": item["id"], "name": item["name"], "parkId": park_id}
+                for item in data.get("children", [])
+                if item.get("entityType") == "ATTRACTION"
+            ]
+            rides.sort(key=lambda r: r["name"])
+            park_rides_cache[park_id] = rides
+
+    return {"parkId": park_id, "parkName": PARKS[park_id], "rides": park_rides_cache[park_id]}
+
+
+@app.post("/api/rides")
+async def add_ride(payload: RideCreate) -> dict[str, Any]:
+    if payload.parkId not in PARKS:
+        raise HTTPException(status_code=400, detail="Unsupported park ID")
+
+    async with state_lock:
+        if any(r["id"] == payload.id for r in app_state["trackedRides"]):
+            raise HTTPException(status_code=409, detail="Ride is already tracked")
+
+        app_state["trackedRides"].append(
+            {
+                "id": payload.id,
+                "name": payload.name,
+                "parkId": payload.parkId,
+                "alertEnabled": payload.alertEnabled,
+                "thresholdMinutes": payload.thresholdMinutes,
+                "lastAlertedAt": None,
+                "wasBelowThreshold": False,
+            }
+        )
+        save_state()
+
+    await poll_all_parks()
+    return await get_state()
+
+
+@app.patch("/api/rides/{ride_id}")
+async def update_ride(ride_id: str, payload: RideUpdate) -> dict[str, Any]:
+    async with state_lock:
+        for ride in app_state["trackedRides"]:
+            if ride["id"] == ride_id:
+                if payload.alertEnabled is not None:
+                    ride["alertEnabled"] = payload.alertEnabled
+                if payload.thresholdMinutes is not None:
+                    ride["thresholdMinutes"] = payload.thresholdMinutes
+                    ride["wasBelowThreshold"] = False
+                save_state()
+                return {"ride": ride}
+    raise HTTPException(status_code=404, detail="Tracked ride not found")
+
+
+@app.delete("/api/rides/{ride_id}")
+async def delete_ride(ride_id: str) -> dict[str, Any]:
+    async with state_lock:
+        before = len(app_state["trackedRides"])
+        app_state["trackedRides"] = [r for r in app_state["trackedRides"] if r["id"] != ride_id]
+        if len(app_state["trackedRides"]) == before:
+            raise HTTPException(status_code=404, detail="Tracked ride not found")
+        save_state()
+    return await get_state()
+
+
+@app.post("/api/refresh")
+async def refresh_now() -> dict[str, Any]:
+    await poll_all_parks()
+    return await get_state()

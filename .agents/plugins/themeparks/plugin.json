@@ -1,0 +1,11 @@
+{
+  "name": "themeparks",
+  "displayName": "ThemeParks.wiki",
+  "description": "Connect to the ThemeParks.wiki MCP server for park and ride lookups, live wait times, schedules, and daily wait history.",
+  "homepage": "https://www.themeparks.wiki/api/mcp",
+  "suggestedPrompts": [
+    "Check current wait times at Magic Kingdom",
+    "Look up today's operating hours for Disneyland Park",
+    "Search for Disney attractions and get their entity IDs"
+  ]
+}

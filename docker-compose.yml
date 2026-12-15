@@ -1,0 +1,19 @@
+services:
+  wdw-wait-tracker:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: wdw-wait-tracker
+    restart: unless-stopped
+    ports:
+      - "8000:8000"
+    environment:
+      - TZ=America/New_York
+      - POLL_INTERVAL_SECONDS=60
+      - COOLDOWN_MINUTES=45
+      - NTFY_SERVER=https://ntfy.sh
+    volumes:
+      - wdw_tracker_data:/app/data
+
+volumes:
+  wdw_tracker_data:

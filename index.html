@@ -1,0 +1,881 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Walt Disney World — Ride Wait Time Tracker</title>
+  <link
+    rel="stylesheet"
+    href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;600&family=IBM+Plex+Sans:wght@400;600&display=swap"
+  />
+  <link
+    rel="stylesheet"
+    href="https://cdn.jsdelivr.net/npm/@carbon/styles/css/styles.min.css"
+  />
+  <style>
+    :root {
+      --cds-font-sans: 'IBM Plex Sans', sans-serif;
+      --cds-font-mono: 'IBM Plex Mono', monospace;
+    }
+
+    body {
+      background-color: var(--cds-background, #f4f4f4);
+      color: var(--cds-text-primary, #161616);
+      font-family: var(--cds-font-sans);
+      margin: 0;
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+    }
+
+    .app-main {
+      flex: 1;
+      padding: 4.5rem 1.5rem 2rem;
+      max-width: 80rem;
+      width: 100%;
+      margin: 0 auto;
+      box-sizing: border-box;
+    }
+
+    .header-controls {
+      margin-left: auto;
+      display: flex;
+      align-items: center;
+      gap: 1rem;
+      padding-right: 1rem;
+    }
+
+    .header-countdown {
+      font-family: var(--cds-font-mono);
+      font-size: 0.75rem;
+      color: #c6c6c6;
+      white-space: nowrap;
+    }
+
+    .section-tile {
+      padding: 1.5rem;
+      margin-bottom: 1.5rem;
+    }
+
+    .section-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 1rem;
+      flex-wrap: wrap;
+      margin-bottom: 1rem;
+    }
+
+    .section-title {
+      font-size: 1rem;
+      font-weight: 600;
+      margin: 0;
+    }
+
+    .section-subtitle {
+      font-size: 0.8125rem;
+      color: var(--cds-text-secondary, #525252);
+      margin: 0.25rem 0 0;
+    }
+
+    .settings-grid {
+      display: grid;
+      grid-template-columns: 1.5fr 1.5fr 9rem;
+      gap: 1rem;
+      align-items: end;
+      margin-bottom: 1rem;
+    }
+
+    .topic-row {
+      display: flex;
+      gap: 0.5rem;
+      align-items: center;
+    }
+
+    .settings-actions {
+      display: flex;
+      align-items: center;
+      gap: 0.75rem;
+      flex-wrap: wrap;
+    }
+
+    .status-feedback {
+      font-size: 0.8125rem;
+      color: var(--cds-text-secondary, #525252);
+    }
+
+    .picker-form {
+      display: grid;
+      grid-template-columns: 14rem 1fr auto;
+      gap: 1rem;
+      align-items: end;
+    }
+
+    @media (max-width: 56rem) {
+      .settings-grid,
+      .picker-form {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    .dashboard-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(22rem, 1fr));
+      gap: 1rem;
+    }
+
+    .wait-card {
+      padding: 1.5rem;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+    }
+
+    .card-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 0.75rem;
+      margin-bottom: 1rem;
+    }
+
+    .park-label {
+      font-size: 0.75rem;
+      letter-spacing: 0.32px;
+      text-transform: uppercase;
+      color: var(--cds-text-secondary, #525252);
+      margin: 0 0 0.25rem;
+    }
+
+    .ride-title {
+      font-size: 1.25rem;
+      font-weight: 400;
+      line-height: 1.3;
+      margin: 0;
+    }
+
+    .wait-display {
+      display: flex;
+      align-items: baseline;
+      gap: 0.5rem;
+      margin: 1rem 0;
+      padding: 1rem 0;
+      border-top: 1px solid var(--cds-border-subtle-01, #e0e0e0);
+      border-bottom: 1px solid var(--cds-border-subtle-01, #e0e0e0);
+    }
+
+    .wait-number {
+      font-family: var(--cds-font-mono);
+      font-size: 3.25rem;
+      font-weight: 600;
+      line-height: 1;
+    }
+
+    .wait-unit {
+      font-size: 1.125rem;
+      color: var(--cds-text-secondary, #525252);
+    }
+
+    .meta-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 0.75rem;
+      margin-bottom: 1rem;
+    }
+
+    .meta-label {
+      font-size: 0.75rem;
+      color: var(--cds-text-secondary, #525252);
+      margin: 0 0 0.125rem;
+    }
+
+    .meta-value {
+      font-family: var(--cds-font-mono);
+      font-size: 0.8125rem;
+      margin: 0;
+    }
+
+    .alert-box {
+      padding: 0.75rem;
+      background-color: var(--cds-layer-02, #ffffff);
+      border: 1px solid var(--cds-border-subtle-01, #e0e0e0);
+      margin-bottom: 1rem;
+    }
+
+    .alert-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.75rem;
+      flex-wrap: wrap;
+    }
+
+    .alert-toggle-label {
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
+      font-size: 0.8125rem;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    .threshold-input-wrap {
+      display: flex;
+      align-items: center;
+      gap: 0.375rem;
+      font-size: 0.8125rem;
+    }
+
+    .threshold-input {
+      width: 4.5rem;
+      height: 2rem;
+      padding: 0 0.5rem;
+      font-family: var(--cds-font-mono);
+      font-size: 0.875rem;
+      border: 1px solid var(--cds-border-strong-01, #8d8d8d);
+      background-color: var(--cds-field-01, #f4f4f4);
+      color: var(--cds-text-primary, #161616);
+    }
+
+    .alert-meta {
+      margin: 0.5rem 0 0;
+      font-size: 0.75rem;
+      color: var(--cds-text-secondary, #525252);
+    }
+
+    .card-actions {
+      display: flex;
+      align-items: center;
+      justify-content: flex-end;
+      gap: 0.5rem;
+      padding-top: 0.75rem;
+      border-top: 1px solid var(--cds-border-subtle-01, #e0e0e0);
+    }
+
+    .empty-state {
+      padding: 2rem;
+      text-align: center;
+      color: var(--cds-text-secondary, #525252);
+    }
+
+    .error-banner {
+      margin-bottom: 1rem;
+      display: none;
+    }
+
+    .error-banner.is-visible {
+      display: flex;
+    }
+
+    .app-footer {
+      padding: 1rem;
+      text-align: center;
+      font-size: 0.75rem;
+      color: var(--cds-text-secondary, #525252);
+    }
+
+    .app-footer a {
+      color: var(--cds-link-primary, #0f62fe);
+      text-decoration: none;
+    }
+
+    .app-footer a:hover {
+      text-decoration: underline;
+    }
+  </style>
+</head>
+<body class="cds--g10">
+  <header class="cds--header" role="banner" aria-label="Walt Disney World Wait Time Tracker">
+    <a class="cds--header__name" href="#">
+      <span class="cds--header__name--prefix">WDW</span>&nbsp;Ride Wait Time Tracker
+    </a>
+    <div class="header-controls">
+      <span id="countdown" class="header-countdown">Next check in 60s</span>
+      <button id="refresh-all-btn" type="button" class="cds--btn cds--btn--primary cds--btn--sm">
+        Refresh all
+      </button>
+    </div>
+  </header>
+
+  <main class="app-main">
+    <div id="error-banner" class="cds--inline-notification cds--inline-notification--error error-banner" role="alert">
+      <div class="cds--inline-notification__details">
+        <div class="cds--inline-notification__text-wrapper">
+          <p class="cds--inline-notification__title">Notice</p>
+          <p id="error-message" class="cds--inline-notification__subtitle"></p>
+        </div>
+      </div>
+    </div>
+
+    <section class="cds--tile section-tile" aria-label="Trip notification settings">
+      <div class="section-header">
+        <div>
+          <h2 class="section-title">Trip Notification Settings (ntfy)</h2>
+          <p class="section-subtitle">
+            Set a unique ntfy topic per trip so only people subscribed to that trip's topic receive alerts.
+          </p>
+        </div>
+      </div>
+
+      <form id="settings-form">
+        <div class="settings-grid">
+          <div class="cds--form-item cds--text-input-wrapper">
+            <label for="ntfy-topic" class="cds--label">ntfy Topic</label>
+            <div class="topic-row">
+              <input
+                id="ntfy-topic"
+                type="text"
+                class="cds--text-input"
+                placeholder="e.g. wdw-trip-8f3a2c"
+              />
+              <button id="generate-topic-btn" type="button" class="cds--btn cds--btn--secondary cds--btn--sm">
+                Random
+              </button>
+            </div>
+          </div>
+
+          <div class="cds--form-item cds--text-input-wrapper">
+            <label for="ntfy-server" class="cds--label">ntfy Server URL</label>
+            <input
+              id="ntfy-server"
+              type="url"
+              class="cds--text-input"
+              placeholder="https://ntfy.sh"
+            />
+          </div>
+
+          <div class="cds--form-item cds--text-input-wrapper">
+            <label for="cooldown-minutes" class="cds--label">Cooldown (min)</label>
+            <input
+              id="cooldown-minutes"
+              type="number"
+              min="1"
+              max="1440"
+              class="cds--text-input"
+              value="45"
+            />
+          </div>
+        </div>
+
+        <div class="settings-actions">
+          <button id="save-settings-btn" type="submit" class="cds--btn cds--btn--primary cds--btn--sm">
+            Save settings
+          </button>
+          <button id="test-alert-btn" type="button" class="cds--btn cds--btn--tertiary cds--btn--sm">
+            Send test notification
+          </button>
+          <span id="settings-feedback" class="status-feedback"></span>
+        </div>
+      </form>
+    </section>
+
+    <section class="cds--tile section-tile" aria-label="Add ride to tracker">
+      <div class="section-header">
+        <h2 class="section-title">Add a ride to the tracker</h2>
+      </div>
+      <form id="add-ride-form" class="picker-form">
+        <div class="cds--form-item">
+          <div class="cds--select">
+            <label for="park-select" class="cds--label">Park</label>
+            <div class="cds--select-input__wrapper">
+              <select id="park-select" class="cds--select-input">
+                <option value="47f90d2c-e191-4239-a466-5892ef59a88b">EPCOT</option>
+                <option value="75ea578a-adc8-4116-a54d-dccb60765ef9">Magic Kingdom</option>
+                <option value="1c84a229-8862-4648-9c71-378ddd2c7693">Animal Kingdom</option>
+                <option value="288747d1-8b4f-4a64-867e-ea7c9b27bad8">Hollywood Studios</option>
+              </select>
+              <svg focusable="false" preserveAspectRatio="xMidYMid meet" xmlns="http://www.w3.org/2000/svg" fill="currentColor" width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" class="cds--select__arrow">
+                <path d="M8 11L3 6 3.7 5.3 8 9.6 12.3 5.3 13 6z"></path>
+              </svg>
+            </div>
+          </div>
+        </div>
+
+        <div class="cds--form-item">
+          <div class="cds--select">
+            <label for="ride-select" class="cds--label">Ride</label>
+            <div class="cds--select-input__wrapper">
+              <select id="ride-select" class="cds--select-input" disabled>
+                <option value="">Loading rides…</option>
+              </select>
+              <svg focusable="false" preserveAspectRatio="xMidYMid meet" xmlns="http://www.w3.org/2000/svg" fill="currentColor" width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" class="cds--select__arrow">
+                <path d="M8 11L3 6 3.7 5.3 8 9.6 12.3 5.3 13 6z"></path>
+              </svg>
+            </div>
+          </div>
+        </div>
+
+        <button id="add-ride-btn" type="submit" class="cds--btn cds--btn--primary" disabled>
+          Add to tracker
+        </button>
+      </form>
+    </section>
+
+    <section id="dashboard-grid" class="dashboard-grid" aria-live="polite" aria-label="Tracked rides"></section>
+  </main>
+
+  <footer class="app-footer">
+    <a href="https://www.themeparks.wiki" target="_blank" rel="noopener noreferrer">
+      Powered by ThemeParks.wiki
+    </a>
+  </footer>
+
+  <script>
+    const STATUS_CLASS_MAP = {
+      OPERATING: 'cds--tag--green',
+      DOWN: 'cds--tag--red',
+      CLOSED: 'cds--tag--cool-gray',
+      REFURBISHMENT: 'cds--tag--purple',
+    };
+
+    const parkRidesCache = new Map();
+    let currentState = {
+      settings: { ntfyServer: 'https://ntfy.sh', ntfyTopic: '', cooldownMinutes: 45 },
+      trackedRides: [],
+      lastPollAt: null,
+      lastPollError: null,
+      pollIntervalSeconds: 60,
+    };
+    let secondsLeft = 60;
+
+    const el = {
+      ntfyTopic: document.getElementById('ntfy-topic'),
+      ntfyServer: document.getElementById('ntfy-server'),
+      cooldownMinutes: document.getElementById('cooldown-minutes'),
+      generateTopicBtn: document.getElementById('generate-topic-btn'),
+      settingsForm: document.getElementById('settings-form'),
+      saveSettingsBtn: document.getElementById('save-settings-btn'),
+      testAlertBtn: document.getElementById('test-alert-btn'),
+      settingsFeedback: document.getElementById('settings-feedback'),
+      parkSelect: document.getElementById('park-select'),
+      rideSelect: document.getElementById('ride-select'),
+      addRideBtn: document.getElementById('add-ride-btn'),
+      addRideForm: document.getElementById('add-ride-form'),
+      dashboardGrid: document.getElementById('dashboard-grid'),
+      refreshAllBtn: document.getElementById('refresh-all-btn'),
+      countdown: document.getElementById('countdown'),
+      errorBanner: document.getElementById('error-banner'),
+      errorMessage: document.getElementById('error-message'),
+    };
+
+    function formatTime(isoString) {
+      if (!isoString) return '--';
+      const date = new Date(isoString);
+      return Number.isNaN(date.getTime())
+        ? '--'
+        : date.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', second: '2-digit' });
+    }
+
+    function showError(message) {
+      el.errorMessage.textContent = message;
+      el.errorBanner.classList.add('is-visible');
+    }
+
+    function clearError() {
+      el.errorBanner.classList.remove('is-visible');
+    }
+
+    function setSettingsFeedback(message) {
+      el.settingsFeedback.textContent = message;
+    }
+
+    async function apiFetch(url, options = {}) {
+      const resp = await fetch(url, {
+        headers: { 'Content-Type': 'application/json', ...(options.headers || {}) },
+        ...options,
+      });
+      if (!resp.ok) {
+        let detail = `HTTP ${resp.status}`;
+        try {
+          const errData = await resp.json();
+          if (errData.detail) detail = errData.detail;
+        } catch (_) {}
+        throw new Error(detail);
+      }
+      return resp.json();
+    }
+
+    function populateSettingsForm(settings) {
+      el.ntfyTopic.value = settings.ntfyTopic || '';
+      el.ntfyServer.value = settings.ntfyServer || 'https://ntfy.sh';
+      el.cooldownMinutes.value = String(settings.cooldownMinutes || 45);
+    }
+
+    function applyState(state, syncSettingsForm = false) {
+      currentState = state;
+      if (state.lastPollError) {
+        showError(`Background poll error: ${state.lastPollError}`);
+      } else {
+        clearError();
+      }
+      if (syncSettingsForm) {
+        populateSettingsForm(state.settings);
+      }
+      renderDashboard();
+      const cachedRides = parkRidesCache.get(el.parkSelect.value);
+      if (cachedRides) renderRideOptions(cachedRides);
+    }
+
+    async function loadState(syncSettingsForm = false) {
+      try {
+        const state = await apiFetch('/api/state');
+        applyState(state, syncSettingsForm);
+        secondsLeft = state.pollIntervalSeconds || 60;
+        el.countdown.textContent = `Next check in ${secondsLeft}s`;
+      } catch (err) {
+        showError(err instanceof Error ? err.message : 'Unable to load tracker state');
+      }
+    }
+
+    async function loadRidesForPark(parkId) {
+      el.rideSelect.disabled = true;
+      el.addRideBtn.disabled = true;
+      el.rideSelect.innerHTML = '<option value="">Loading rides…</option>';
+
+      try {
+        let rides = parkRidesCache.get(parkId);
+        if (!rides) {
+          const data = await apiFetch(`/api/parks/${parkId}/rides`);
+          rides = data.rides || [];
+          parkRidesCache.set(parkId, rides);
+        }
+        renderRideOptions(rides);
+      } catch (err) {
+        el.rideSelect.innerHTML = '<option value="">Unable to load rides</option>';
+        showError(err instanceof Error ? err.message : 'Network error loading rides');
+      }
+    }
+
+    function renderRideOptions(rides) {
+      const trackedIds = new Set(currentState.trackedRides.map((r) => r.id));
+      el.rideSelect.innerHTML = '';
+
+      if (rides.length === 0) {
+        const opt = document.createElement('option');
+        opt.value = '';
+        opt.textContent = 'No attractions found';
+        el.rideSelect.appendChild(opt);
+        el.rideSelect.disabled = true;
+        el.addRideBtn.disabled = true;
+        return;
+      }
+
+      let hasAvailable = false;
+      for (const ride of rides) {
+        const opt = document.createElement('option');
+        opt.value = ride.id;
+        const alreadyTracked = trackedIds.has(ride.id);
+        opt.textContent = alreadyTracked ? `${ride.name} (Added)` : ride.name;
+        opt.disabled = alreadyTracked;
+        if (!alreadyTracked && !hasAvailable) {
+          opt.selected = true;
+          hasAvailable = true;
+        }
+        el.rideSelect.appendChild(opt);
+      }
+
+      el.rideSelect.disabled = false;
+      el.addRideBtn.disabled = !hasAvailable;
+    }
+
+    function createMetaItem(label, value) {
+      const wrapper = document.createElement('div');
+      const labelEl = document.createElement('p');
+      labelEl.className = 'meta-label';
+      labelEl.textContent = label;
+      const valueEl = document.createElement('p');
+      valueEl.className = 'meta-value';
+      valueEl.textContent = value;
+      wrapper.append(labelEl, valueEl);
+      return wrapper;
+    }
+
+    function renderDashboard() {
+      el.dashboardGrid.innerHTML = '';
+
+      if (currentState.trackedRides.length === 0) {
+        const empty = document.createElement('div');
+        empty.className = 'cds--tile empty-state';
+        empty.textContent = 'No rides tracked yet. Pick a park and ride above to add one.';
+        el.dashboardGrid.appendChild(empty);
+        return;
+      }
+
+      for (const ride of currentState.trackedRides) {
+        const live = ride.live;
+        const card = document.createElement('article');
+        card.className = 'cds--tile wait-card';
+
+        const top = document.createElement('div');
+
+        // Header
+        const header = document.createElement('div');
+        header.className = 'card-header';
+
+        const titleWrap = document.createElement('div');
+        const parkLabel = document.createElement('p');
+        parkLabel.className = 'park-label';
+        parkLabel.textContent = ride.parkName || 'Walt Disney World';
+
+        const title = document.createElement('h3');
+        title.className = 'ride-title';
+        title.textContent = live?.name || ride.name;
+        titleWrap.append(parkLabel, title);
+
+        const status = live?.status || 'LOADING';
+        const statusTag = document.createElement('span');
+        statusTag.className = `cds--tag ${STATUS_CLASS_MAP[status] || 'cds--tag--cool-gray'}`;
+        const statusLabel = document.createElement('span');
+        statusLabel.className = 'cds--tag__label';
+        statusLabel.textContent = status;
+        statusTag.appendChild(statusLabel);
+
+        header.append(titleWrap, statusTag);
+
+        // Wait readout
+        const waitDisplay = document.createElement('div');
+        waitDisplay.className = 'wait-display';
+        const waitNumber = document.createElement('span');
+        waitNumber.className = 'wait-number';
+        const waitUnit = document.createElement('span');
+        waitUnit.className = 'wait-unit';
+
+        const standbyWait = live?.queue?.STANDBY?.waitTime;
+        if (typeof standbyWait === 'number') {
+          waitNumber.textContent = String(standbyWait);
+          waitUnit.textContent = 'min';
+        } else {
+          waitNumber.textContent = '--';
+          waitUnit.textContent = status === 'OPERATING' ? 'min' : '';
+        }
+        waitDisplay.append(waitNumber, waitUnit);
+
+        // Metadata
+        const metaGrid = document.createElement('div');
+        metaGrid.className = 'meta-grid';
+
+        const paid = live?.queue?.PAID_RETURN_TIME;
+        const returnQueue = live?.queue?.RETURN_TIME;
+        let queueLabel = 'Lightning Lane';
+        let queueValue = 'N/A';
+        if (paid) {
+          const price = paid.price?.formatted ? ` (${paid.price.formatted})` : '';
+          queueValue = `${paid.state || 'N/A'}${price}`;
+        } else if (returnQueue) {
+          queueLabel = 'Return Time';
+          queueValue = returnQueue.state || 'N/A';
+        }
+
+        const singleRider = live?.queue?.SINGLE_RIDER?.waitTime;
+        const singleValue = typeof singleRider === 'number' ? `${singleRider} min` : 'N/A';
+
+        metaGrid.append(
+          createMetaItem(queueLabel, queueValue),
+          createMetaItem('Single Rider', singleValue),
+          createMetaItem('API Updated', formatTime(live?.lastUpdated)),
+          createMetaItem('Server Checked', formatTime(currentState.lastPollAt)),
+        );
+
+        // Per-ride alert configuration
+        const alertBox = document.createElement('div');
+        alertBox.className = 'alert-box';
+
+        const alertRow = document.createElement('div');
+        alertRow.className = 'alert-row';
+
+        const toggleLabel = document.createElement('label');
+        toggleLabel.className = 'alert-toggle-label';
+
+        const checkbox = document.createElement('input');
+        checkbox.type = 'checkbox';
+        checkbox.checked = Boolean(ride.alertEnabled);
+
+        const toggleText = document.createElement('span');
+        toggleText.textContent = 'Notify when ≤';
+        toggleLabel.append(checkbox, toggleText);
+
+        const thresholdWrap = document.createElement('div');
+        thresholdWrap.className = 'threshold-input-wrap';
+
+        const thresholdInput = document.createElement('input');
+        thresholdInput.type = 'number';
+        thresholdInput.min = '1';
+        thresholdInput.max = '300';
+        thresholdInput.className = 'threshold-input';
+        thresholdInput.value = String(ride.thresholdMinutes ?? 45);
+
+        const minUnit = document.createElement('span');
+        minUnit.textContent = 'min';
+        thresholdWrap.append(thresholdInput, minUnit);
+
+        alertRow.append(toggleLabel, thresholdWrap);
+        alertBox.appendChild(alertRow);
+
+        const alertMeta = document.createElement('p');
+        alertMeta.className = 'alert-meta';
+        if (ride.alertEnabled && !currentState.settings.ntfyTopic) {
+          alertMeta.textContent = 'Set an ntfy topic above to receive notifications.';
+        } else if (ride.lastAlertedAt) {
+          alertMeta.textContent = `Last alerted: ${formatTime(ride.lastAlertedAt)}`;
+        } else {
+          alertMeta.textContent = ride.alertEnabled ? 'Alert armed' : 'Alert off';
+        }
+        alertBox.appendChild(alertMeta);
+
+        const saveRideAlert = async () => {
+          const parsedThreshold = Math.max(1, Math.min(300, Number(thresholdInput.value) || 45));
+          thresholdInput.value = String(parsedThreshold);
+          try {
+            await apiFetch(`/api/rides/${ride.id}`, {
+              method: 'PATCH',
+              body: JSON.stringify({
+                alertEnabled: checkbox.checked,
+                thresholdMinutes: parsedThreshold,
+              }),
+            });
+            await loadState(false);
+          } catch (err) {
+            showError(err instanceof Error ? err.message : 'Failed to update alert rule');
+          }
+        };
+
+        checkbox.addEventListener('change', saveRideAlert);
+        thresholdInput.addEventListener('change', saveRideAlert);
+
+        top.append(header, waitDisplay, metaGrid, alertBox);
+
+        // Actions
+        const actions = document.createElement('div');
+        actions.className = 'card-actions';
+
+        const removeBtn = document.createElement('button');
+        removeBtn.type = 'button';
+        removeBtn.className = 'cds--btn cds--btn--danger-ghost cds--btn--sm';
+        removeBtn.textContent = 'Remove';
+        removeBtn.addEventListener('click', async () => {
+          try {
+            const state = await apiFetch(`/api/rides/${ride.id}`, { method: 'DELETE' });
+            applyState(state, false);
+          } catch (err) {
+            showError(err instanceof Error ? err.message : 'Failed to remove ride');
+          }
+        });
+
+        actions.appendChild(removeBtn);
+        card.append(top, actions);
+        el.dashboardGrid.appendChild(card);
+      }
+    }
+
+    el.generateTopicBtn.addEventListener('click', () => {
+      const randomHex = Math.random().toString(16).slice(2, 10);
+      el.ntfyTopic.value = `wdw-trip-${randomHex}`;
+      setSettingsFeedback('Generated a new topic — click Save settings to apply.');
+    });
+
+    el.settingsForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      el.saveSettingsBtn.disabled = true;
+      setSettingsFeedback('Saving…');
+      try {
+        await apiFetch('/api/settings', {
+          method: 'PUT',
+          body: JSON.stringify({
+            ntfyTopic: el.ntfyTopic.value.trim(),
+            ntfyServer: el.ntfyServer.value.trim() || 'https://ntfy.sh',
+            cooldownMinutes: Number(el.cooldownMinutes.value) || 45,
+          }),
+        });
+        await loadState(true);
+        setSettingsFeedback('Settings saved.');
+      } catch (err) {
+        setSettingsFeedback('');
+        showError(err instanceof Error ? err.message : 'Failed to save settings');
+      } finally {
+        el.saveSettingsBtn.disabled = false;
+      }
+    });
+
+    el.testAlertBtn.addEventListener('click', async () => {
+      el.testAlertBtn.disabled = true;
+      setSettingsFeedback('Saving & sending test notification…');
+      try {
+        await apiFetch('/api/settings', {
+          method: 'PUT',
+          body: JSON.stringify({
+            ntfyTopic: el.ntfyTopic.value.trim(),
+            ntfyServer: el.ntfyServer.value.trim() || 'https://ntfy.sh',
+            cooldownMinutes: Number(el.cooldownMinutes.value) || 45,
+          }),
+        });
+        await apiFetch('/api/test-alert', { method: 'POST' });
+        await loadState(true);
+        setSettingsFeedback('Test notification sent! Check your ntfy app.');
+      } catch (err) {
+        setSettingsFeedback('');
+        showError(err instanceof Error ? err.message : 'Test notification failed');
+      } finally {
+        el.testAlertBtn.disabled = false;
+      }
+    });
+
+    el.parkSelect.addEventListener('change', (e) => {
+      loadRidesForPark(e.target.value);
+    });
+
+    el.addRideForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const rideId = el.rideSelect.value;
+      const parkId = el.parkSelect.value;
+      if (!rideId) return;
+
+      const rides = parkRidesCache.get(parkId) || [];
+      const selectedRide = rides.find((r) => r.id === rideId);
+      if (!selectedRide) return;
+
+      el.addRideBtn.disabled = true;
+      try {
+        const state = await apiFetch('/api/rides', {
+          method: 'POST',
+          body: JSON.stringify({
+            id: selectedRide.id,
+            name: selectedRide.name,
+            parkId,
+            alertEnabled: false,
+            thresholdMinutes: 45,
+          }),
+        });
+        applyState(state, false);
+      } catch (err) {
+        showError(err instanceof Error ? err.message : 'Failed to add ride');
+      }
+    });
+
+    el.refreshAllBtn.addEventListener('click', async () => {
+      el.refreshAllBtn.disabled = true;
+      try {
+        const state = await apiFetch('/api/refresh', { method: 'POST' });
+        applyState(state, false);
+        secondsLeft = state.pollIntervalSeconds || 60;
+        el.countdown.textContent = `Next check in ${secondsLeft}s`;
+      } catch (err) {
+        showError(err instanceof Error ? err.message : 'Refresh failed');
+      } finally {
+        el.refreshAllBtn.disabled = false;
+      }
+    });
+
+    setInterval(() => {
+      secondsLeft -= 1;
+      if (secondsLeft <= 0) {
+        loadState(false);
+      } else {
+        el.countdown.textContent = `Next check in ${secondsLeft}s`;
+      }
+    }, 1000);
+
+    loadState(true);
+    loadRidesForPark(el.parkSelect.value);
+  </script>
+</body>
+</html>
