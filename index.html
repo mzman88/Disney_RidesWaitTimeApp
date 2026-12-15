@@ -914,8 +914,9 @@
 
         const thresholdInput = document.createElement('input');
         thresholdInput.type = 'number';
-        thresholdInput.min = '1';
+        thresholdInput.min = '5';
         thresholdInput.max = '300';
+        thresholdInput.step = '5';
         thresholdInput.className = 'threshold-input';
         thresholdInput.value = String(ride.thresholdMinutes ?? 45);
 
@@ -938,7 +939,9 @@
         alertBox.appendChild(alertMeta);
 
         const saveRideAlert = async () => {
-          const parsedThreshold = Math.max(1, Math.min(300, Number(thresholdInput.value) || 45));
+          const raw = Number(thresholdInput.value) || 45;
+          const snapped = Math.round(raw / 5) * 5;
+          const parsedThreshold = Math.max(5, Math.min(300, snapped));
           thresholdInput.value = String(parsedThreshold);
           try {
             await apiFetch(`/api/rides/${ride.id}`, {
