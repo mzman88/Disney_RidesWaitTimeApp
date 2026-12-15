@@ -1,0 +1,240 @@
+import sqlite3
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import Any
+from zoneinfo import ZoneInfo
+
+PARK_TZ = ZoneInfo("America/New_York")
+RETENTION_DAYS = 90
+
+
+def init_db(db_path: Path) -> None:
+    """Create the wait_history table and indexes if they do not exist."""
+    db_path.parent.mkdir(parents=True, exist_ok=True)
+    with sqlite3.connect(db_path) as conn:
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS wait_history (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                ride_id TEXT NOT NULL,
+                park_id TEXT NOT NULL,
+                recorded_at TEXT NOT NULL,
+                local_date TEXT NOT NULL,
+                local_hour INTEGER NOT NULL,
+                status TEXT NOT NULL,
+                wait_minutes INTEGER,
+                operating_type TEXT
+            )
+            """
+        )
+        conn.execute(
+            """
+            CREATE INDEX IF NOT EXISTS idx_wait_history_ride_date
+                ON wait_history (ride_id, local_date)
+            """
+        )
+        conn.execute(
+            """
+            CREATE INDEX IF NOT EXISTS idx_wait_history_recorded_at
+                ON wait_history (recorded_at)
+            """
+        )
+        conn.commit()
+
+
+def detect_operating_type(
+    live_item: dict[str, Any], now_local: datetime
+) -> str | None:
+    """Return the matching operatingHours type for now_local, or None if closed."""
+    windows = live_item.get("operatingHours") or []
+    if not windows:
+        return "Operating" if live_item.get("status") == "OPERATING" else None
+
+    for window in windows:
+        start_raw = window.get("startTime")
+        end_raw = window.get("endTime")
+        if not start_raw or not end_raw:
+            continue
+        try:
+            start_dt = datetime.fromisoformat(start_raw)
+            end_dt = datetime.fromisoformat(end_raw)
+            if start_dt <= now_local <= end_dt:
+                return window.get("type") or "Operating"
+        except ValueError:
+            continue
+    return None
+
+
+def record_samples(
+    db_path: Path,
+    tracked_rides: list[dict[str, Any]],
+    live_data_by_id: dict[str, dict[str, Any]],
+    recorded_at_utc: datetime | None = None,
+) -> None:
+    """Insert one snapshot row per tracked ride using the latest live data."""
+    if not tracked_rides:
+        return
+
+    now_utc = recorded_at_utc or datetime.now(timezone.utc)
+    now_local = now_utc.astimezone(PARK_TZ)
+    recorded_at_iso = now_utc.isoformat()
+    local_date = now_local.date().isoformat()
+    local_hour = now_local.hour
+
+    rows: list[tuple[Any, ...]] = []
+    for ride in tracked_rides:
+        live = live_data_by_id.get(ride["id"])
+        if not live:
+            continue
+
+        status = live.get("status") or "UNKNOWN"
+        wait_raw = live.get("queue", {}).get("STANDBY", {}).get("waitTime")
+        wait_minutes = int(wait_raw) if isinstance(wait_raw, (int, float)) else None
+        operating_type = detect_operating_type(live, now_local)
+
+        rows.append(
+            (
+                ride["id"],
+                ride["parkId"],
+                recorded_at_iso,
+                local_date,
+                local_hour,
+                status,
+                wait_minutes,
+                operating_type,
+            )
+        )
+
+    if not rows:
+        return
+
+    with sqlite3.connect(db_path) as conn:
+        conn.executemany(
+            """
+            INSERT INTO wait_history (
+                ride_id, park_id, recorded_at, local_date, local_hour,
+                status, wait_minutes, operating_type
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            rows,
+        )
+        conn.commit()
+
+
+def prune_old_history(db_path: Path, days: int = RETENTION_DAYS) -> int:
+    """Delete history rows older than `days` days."""
+    cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
+    with sqlite3.connect(db_path) as conn:
+        cur = conn.execute("DELETE FROM wait_history WHERE recorded_at < ?", (cutoff,))
+        conn.commit()
+        return cur.rowcount
+
+
+def query_ride_history(
+    db_path: Path, ride_id: str, day: str = "today"
+) -> dict[str, Any]:
+    """Return daily open-hours series, 7-day period averages, and 30-day daily averages."""
+    now_local = datetime.now(PARK_TZ)
+    target_date = (
+        (now_local.date() - timedelta(days=1)).isoformat()
+        if day == "yesterday"
+        else now_local.date().isoformat()
+    )
+    week_start = (now_local.date() - timedelta(days=6)).isoformat()
+    month_start = (now_local.date() - timedelta(days=29)).isoformat()
+
+    with sqlite3.connect(db_path) as conn:
+        conn.row_factory = sqlite3.Row
+
+        # 1. Single day full open-hours series (only OPERATING samples during open hours)
+        daily_rows = conn.execute(
+            """
+            SELECT recorded_at, wait_minutes, operating_type
+            FROM wait_history
+            WHERE ride_id = ?
+              AND local_date = ?
+              AND status = 'OPERATING'
+              AND wait_minutes IS NOT NULL
+              AND operating_type IS NOT NULL
+            ORDER BY recorded_at ASC
+            """,
+            (ride_id, target_date),
+        ).fetchall()
+
+        daily_series = [
+            {
+                "time": row["recorded_at"],
+                "waitMinutes": row["wait_minutes"],
+                "operatingType": row["operating_type"],
+            }
+            for row in daily_rows
+        ]
+
+        # 2. Last 7 days: Morning (<12), Afternoon (12-16), Evening (>=17)
+        weekly_rows = conn.execute(
+            """
+            SELECT
+                local_date,
+                CASE
+                    WHEN local_hour < 12 THEN 'Morning'
+                    WHEN local_hour < 17 THEN 'Afternoon'
+                    ELSE 'Evening'
+                END AS period,
+                ROUND(AVG(wait_minutes), 1) AS avg_wait
+            FROM wait_history
+            WHERE ride_id = ?
+              AND local_date >= ?
+              AND status = 'OPERATING'
+              AND wait_minutes IS NOT NULL
+              AND operating_type IS NOT NULL
+            GROUP BY local_date, period
+            ORDER BY local_date ASC
+            """,
+            (ride_id, week_start),
+        ).fetchall()
+
+        weekly_averages = [
+            {
+                "date": row["local_date"],
+                "period": row["period"],
+                "avgWait": row["avg_wait"],
+            }
+            for row in weekly_rows
+        ]
+
+        # 3. Last 30 days: Daily average
+        monthly_rows = conn.execute(
+            """
+            SELECT
+                local_date,
+                ROUND(AVG(wait_minutes), 1) AS avg_wait,
+                COUNT(*) AS samples
+            FROM wait_history
+            WHERE ride_id = ?
+              AND local_date >= ?
+              AND status = 'OPERATING'
+              AND wait_minutes IS NOT NULL
+              AND operating_type IS NOT NULL
+            GROUP BY local_date
+            ORDER BY local_date ASC
+            """,
+            (ride_id, month_start),
+        ).fetchall()
+
+        monthly_averages = [
+            {
+                "date": row["local_date"],
+                "avgWait": row["avg_wait"],
+                "samples": row["samples"],
+            }
+            for row in monthly_rows
+        ]
+
+    return {
+        "rideId": ride_id,
+        "day": day,
+        "targetDate": target_date,
+        "dailySeries": daily_series,
+        "weeklyAverages": weekly_averages,
+        "monthlyAverages": monthly_averages,
+    }

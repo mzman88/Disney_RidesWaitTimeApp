@@ -12,6 +12,11 @@
     rel="stylesheet"
     href="https://cdn.jsdelivr.net/npm/@carbon/styles/css/styles.min.css"
   />
+  <link
+    rel="stylesheet"
+    href="https://cdn.jsdelivr.net/npm/@carbon/charts/dist/styles.min.css"
+  />
+  <script src="https://cdn.jsdelivr.net/npm/@carbon/charts/dist/umd/bundle.umd.js"></script>
   <style>
     :root {
       --cds-font-sans: 'IBM Plex Sans', sans-serif;
@@ -306,6 +311,69 @@
     .app-footer a:hover {
       text-decoration: underline;
     }
+
+    .tabs-bar {
+      margin-bottom: 1.5rem;
+    }
+
+    .tab-panel {
+      display: none;
+    }
+
+    .tab-panel.is-active {
+      display: block;
+    }
+
+    .history-controls {
+      display: flex;
+      align-items: flex-end;
+      justify-content: space-between;
+      gap: 1rem;
+      flex-wrap: wrap;
+    }
+
+    .history-ride-select {
+      min-width: 18rem;
+      flex: 1;
+      max-width: 28rem;
+    }
+
+    .day-toggle-group {
+      display: flex;
+      gap: 0.5rem;
+    }
+
+    .operating-windows {
+      display: flex;
+      gap: 0.5rem;
+      flex-wrap: wrap;
+      margin-top: 1rem;
+    }
+
+    .operating-windows .cds--tag,
+    .operating-windows .cds--tag__label {
+      max-inline-size: none;
+      overflow: visible;
+      text-overflow: clip;
+      white-space: nowrap;
+    }
+
+    .chart-tile {
+      padding: 1.5rem;
+      margin-bottom: 1.5rem;
+    }
+
+    .chart-container {
+      width: 100%;
+      min-height: 22rem;
+    }
+
+    .chart-empty {
+      padding: 2rem 0;
+      text-align: center;
+      color: var(--cds-text-secondary, #525252);
+      font-size: 0.875rem;
+    }
   </style>
 </head>
 <body class="cds--g10">
@@ -341,6 +409,23 @@
         </div>
       </div>
     </div>
+
+    <div class="cds--tabs tabs-bar">
+      <ul class="cds--tabs__nav" role="tablist">
+        <li class="cds--tabs__nav-item cds--tabs__nav-item--selected" role="presentation">
+          <button id="tab-btn-live" class="cds--tabs__nav-link" type="button" role="tab" aria-selected="true">
+            Live Tracker
+          </button>
+        </li>
+        <li class="cds--tabs__nav-item" role="presentation">
+          <button id="tab-btn-history" class="cds--tabs__nav-link" type="button" role="tab" aria-selected="false">
+            History
+          </button>
+        </li>
+      </ul>
+    </div>
+
+    <div id="tab-panel-live" class="tab-panel is-active" role="tabpanel" aria-labelledby="tab-btn-live">
 
     <section class="cds--tile section-tile" aria-label="Trip notification settings">
       <div class="section-header">
@@ -447,6 +532,71 @@
     </section>
 
     <section id="dashboard-grid" class="dashboard-grid" aria-live="polite" aria-label="Tracked rides"></section>
+    </div>
+
+    <div id="tab-panel-history" class="tab-panel" role="tabpanel" aria-labelledby="tab-btn-history">
+      <section class="cds--tile section-tile" aria-label="History controls">
+        <div class="history-controls">
+          <div class="cds--form-item history-ride-select">
+            <div class="cds--select">
+              <label for="history-ride-select" class="cds--label">Tracked Ride</label>
+              <div class="cds--select-input__wrapper">
+                <select id="history-ride-select" class="cds--select-input"></select>
+                <svg focusable="false" preserveAspectRatio="xMidYMid meet" xmlns="http://www.w3.org/2000/svg" fill="currentColor" width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" class="cds--select__arrow">
+                  <path d="M8 11L3 6 3.7 5.3 8 9.6 12.3 5.3 13 6z"></path>
+                </svg>
+              </div>
+            </div>
+          </div>
+
+          <div class="day-toggle-group" role="group" aria-label="Select day for detailed chart">
+            <button id="day-today-btn" type="button" class="cds--btn cds--btn--primary cds--btn--sm">
+              Today
+            </button>
+            <button id="day-yesterday-btn" type="button" class="cds--btn cds--btn--secondary cds--btn--sm">
+              Yesterday
+            </button>
+          </div>
+        </div>
+        <div id="operating-windows" class="operating-windows"></div>
+      </section>
+
+      <section class="cds--tile chart-tile">
+        <div class="section-header">
+          <div>
+            <h3 id="daily-chart-title" class="section-title">Open-Hours Wait Times</h3>
+            <p class="section-subtitle">
+              Only OPERATING samples during park open hours. Early Entry and Extended Evening are highlighted separately.
+            </p>
+          </div>
+        </div>
+        <div id="chart-daily" class="chart-container"></div>
+      </section>
+
+      <section class="cds--tile chart-tile">
+        <div class="section-header">
+          <div>
+            <h3 class="section-title">Last 7 Days — Morning, Afternoon &amp; Evening Average</h3>
+            <p class="section-subtitle">
+              Morning (open–12 PM), Afternoon (12–5 PM), Evening (5 PM–close). Excludes closed/down times.
+            </p>
+          </div>
+        </div>
+        <div id="chart-weekly" class="chart-container"></div>
+      </section>
+
+      <section class="cds--tile chart-tile">
+        <div class="section-header">
+          <div>
+            <h3 class="section-title">Last 30 Days — Daily Average</h3>
+            <p class="section-subtitle">
+              Average OPERATING wait time per day across open hours (rolling 90-day retention).
+            </p>
+          </div>
+        </div>
+        <div id="chart-monthly" class="chart-container"></div>
+      </section>
+    </div>
   </main>
 
   <footer class="app-footer">
@@ -491,7 +641,28 @@
       countdown: document.getElementById('countdown'),
       errorBanner: document.getElementById('error-banner'),
       errorMessage: document.getElementById('error-message'),
+      tabBtnLive: document.getElementById('tab-btn-live'),
+      tabBtnHistory: document.getElementById('tab-btn-history'),
+      tabPanelLive: document.getElementById('tab-panel-live'),
+      tabPanelHistory: document.getElementById('tab-panel-history'),
+      historyRideSelect: document.getElementById('history-ride-select'),
+      dayTodayBtn: document.getElementById('day-today-btn'),
+      dayYesterdayBtn: document.getElementById('day-yesterday-btn'),
+      operatingWindows: document.getElementById('operating-windows'),
+      dailyChartTitle: document.getElementById('daily-chart-title'),
+      chartDaily: document.getElementById('chart-daily'),
+      chartWeekly: document.getElementById('chart-weekly'),
+      chartMonthly: document.getElementById('chart-monthly'),
     };
+
+    let activeTab = 'live';
+    let historyDay = 'today';
+    let lastHistoryPayload = null;
+    const chartInstances = { daily: null, weekly: null, monthly: null };
+
+    function getCarbonTheme() {
+      return document.body.classList.contains('cds--g100') ? 'g100' : 'g10';
+    }
 
     function formatTime(isoString) {
       if (!isoString) return '--';
@@ -547,6 +718,10 @@
         populateSettingsForm(state.settings);
       }
       renderDashboard();
+      populateHistoryRideSelect();
+      if (activeTab === 'history') {
+        loadHistory();
+      }
       const cachedRides = parkRidesCache.get(el.parkSelect.value);
       if (cachedRides) renderRideOptions(cachedRides);
     }
@@ -911,6 +1086,201 @@
 
     loadState(true);
     loadRidesForPark(el.parkSelect.value);
+
+    function switchTab(tab) {
+      activeTab = tab;
+      const isLive = tab === 'live';
+      el.tabPanelLive.classList.toggle('is-active', isLive);
+      el.tabPanelHistory.classList.toggle('is-active', !isLive);
+      el.tabBtnLive.parentElement.classList.toggle('cds--tabs__nav-item--selected', isLive);
+      el.tabBtnHistory.parentElement.classList.toggle('cds--tabs__nav-item--selected', !isLive);
+      el.tabBtnLive.setAttribute('aria-selected', String(isLive));
+      el.tabBtnHistory.setAttribute('aria-selected', String(!isLive));
+      if (!isLive) {
+        populateHistoryRideSelect();
+        loadHistory();
+      }
+    }
+
+    function populateHistoryRideSelect() {
+      const previous = el.historyRideSelect.value;
+      el.historyRideSelect.innerHTML = '';
+      if (currentState.trackedRides.length === 0) {
+        const opt = document.createElement('option');
+        opt.value = '';
+        opt.textContent = 'No tracked rides';
+        el.historyRideSelect.appendChild(opt);
+        el.historyRideSelect.disabled = true;
+        return;
+      }
+      el.historyRideSelect.disabled = false;
+      for (const ride of currentState.trackedRides) {
+        const opt = document.createElement('option');
+        opt.value = ride.id;
+        opt.textContent = `${ride.name} (${ride.parkName})`;
+        if (ride.id === previous) opt.selected = true;
+        el.historyRideSelect.appendChild(opt);
+      }
+    }
+
+    function destroyChart(key) {
+      if (chartInstances[key]) {
+        try {
+          chartInstances[key].destroy();
+        } catch (_) {}
+        chartInstances[key] = null;
+      }
+    }
+
+    function renderOperatingWindows(windows) {
+      el.operatingWindows.innerHTML = '';
+      for (const w of windows || []) {
+        const tag = document.createElement('span');
+        const type = w.type || 'Operating';
+        let tagClass = 'cds--tag--blue';
+        if (type === 'Early Entry') tagClass = 'cds--tag--purple';
+        else if (type === 'Extended Evening') tagClass = 'cds--tag--teal';
+        tag.className = `cds--tag ${tagClass}`;
+        const label = document.createElement('span');
+        label.className = 'cds--tag__label';
+        label.textContent = `${type}: ${formatTime(w.startTime)} – ${formatTime(w.endTime)}`;
+        tag.appendChild(label);
+        el.operatingWindows.appendChild(tag);
+      }
+    }
+
+    function renderHistoryCharts(payload) {
+      lastHistoryPayload = payload;
+      const theme = getCarbonTheme();
+      const dayLabel = payload.day === 'yesterday' ? 'Yesterday' : 'Today';
+      el.dailyChartTitle.textContent = `${payload.rideName} — ${dayLabel} (${payload.targetDate})`;
+      renderOperatingWindows(payload.operatingHours);
+
+      // 1. Daily Line Chart
+      destroyChart('daily');
+      el.chartDaily.innerHTML = '';
+      if (!payload.dailySeries || payload.dailySeries.length === 0) {
+        el.chartDaily.innerHTML = '<p class="chart-empty">No OPERATING open-hours samples recorded for this day yet.</p>';
+      } else {
+        const dailyData = payload.dailySeries.map((pt) => ({
+          group: pt.operatingType || 'Operating',
+          date: pt.time,
+          value: pt.waitMinutes,
+        }));
+        chartInstances.daily = new Charts.LineChart(el.chartDaily, {
+          data: dailyData,
+          options: {
+            theme,
+            height: '340px',
+            axes: {
+              bottom: { mapsTo: 'date', scaleType: 'time' },
+              left: { mapsTo: 'value', title: 'Wait (min)', scaleType: 'linear' },
+            },
+            color: {
+              scale: {
+                'Early Entry': '#8a3ffc',
+                Operating: '#0f62fe',
+                'Extended Evening': '#009d9a',
+              },
+            },
+            curve: 'curveMonotoneX',
+            points: { radius: 2 },
+          },
+        });
+      }
+
+      // 2. Weekly Grouped Bar Chart
+      destroyChart('weekly');
+      el.chartWeekly.innerHTML = '';
+      if (!payload.weeklyAverages || payload.weeklyAverages.length === 0) {
+        el.chartWeekly.innerHTML = '<p class="chart-empty">No 7-day history recorded yet.</p>';
+      } else {
+        const periodOrder = { Morning: 0, Afternoon: 1, Evening: 2 };
+        const weeklyData = [...payload.weeklyAverages]
+          .sort((a, b) => a.date.localeCompare(b.date) || (periodOrder[a.period] ?? 9) - (periodOrder[b.period] ?? 9))
+          .map((item) => ({
+            group: item.period,
+            key: item.date,
+            value: item.avgWait,
+          }));
+        chartInstances.weekly = new Charts.GroupedBarChart(el.chartWeekly, {
+          data: weeklyData,
+          options: {
+            theme,
+            height: '340px',
+            axes: {
+              bottom: { mapsTo: 'key', scaleType: 'labels' },
+              left: { mapsTo: 'value', title: 'Avg Wait (min)' },
+            },
+          },
+        });
+      }
+
+      // 3. Monthly Daily Average Bar Chart
+      destroyChart('monthly');
+      el.chartMonthly.innerHTML = '';
+      if (!payload.monthlyAverages || payload.monthlyAverages.length === 0) {
+        el.chartMonthly.innerHTML = '<p class="chart-empty">No 30-day history recorded yet.</p>';
+      } else {
+        const monthlyData = payload.monthlyAverages.map((item) => ({
+          group: 'Daily Average',
+          key: item.date,
+          value: item.avgWait,
+        }));
+        chartInstances.monthly = new Charts.SimpleBarChart(el.chartMonthly, {
+          data: monthlyData,
+          options: {
+            theme,
+            height: '340px',
+            axes: {
+              bottom: { mapsTo: 'key', scaleType: 'labels' },
+              left: { mapsTo: 'value', title: 'Avg Wait (min)' },
+            },
+            legend: { enabled: false },
+          },
+        });
+      }
+    }
+
+    async function loadHistory() {
+      const rideId = el.historyRideSelect.value;
+      if (!rideId) {
+        el.chartDaily.innerHTML = '<p class="chart-empty">Add a ride on the Live Tracker tab to view history.</p>';
+        el.chartWeekly.innerHTML = '';
+        el.chartMonthly.innerHTML = '';
+        return;
+      }
+      try {
+        const payload = await apiFetch(`/api/history/${rideId}?day=${historyDay}`);
+        renderHistoryCharts(payload);
+      } catch (err) {
+        showError(err instanceof Error ? err.message : 'Unable to load history');
+      }
+    }
+
+    el.tabBtnLive.addEventListener('click', () => switchTab('live'));
+    el.tabBtnHistory.addEventListener('click', () => switchTab('history'));
+    el.historyRideSelect.addEventListener('change', () => loadHistory());
+
+    el.dayTodayBtn.addEventListener('click', () => {
+      historyDay = 'today';
+      el.dayTodayBtn.className = 'cds--btn cds--btn--primary cds--btn--sm';
+      el.dayYesterdayBtn.className = 'cds--btn cds--btn--secondary cds--btn--sm';
+      loadHistory();
+    });
+
+    el.dayYesterdayBtn.addEventListener('click', () => {
+      historyDay = 'yesterday';
+      el.dayYesterdayBtn.className = 'cds--btn cds--btn--primary cds--btn--sm';
+      el.dayTodayBtn.className = 'cds--btn cds--btn--secondary cds--btn--sm';
+      loadHistory();
+    });
+
+    window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
+      if (activeTab === 'history' && lastHistoryPayload) {
+        renderHistoryCharts(lastHistoryPayload);
+      }
+    });
   </script>
 </body>
 </html>
