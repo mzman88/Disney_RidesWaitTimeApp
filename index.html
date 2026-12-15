@@ -290,6 +290,14 @@
       color: var(--cds-text-secondary, #525252);
     }
 
+    .cds--g10 {
+      color-scheme: light;
+    }
+
+    .cds--g100 {
+      color-scheme: dark;
+    }
+
     .app-footer a {
       color: var(--cds-link-primary, #0f62fe);
       text-decoration: none;
@@ -301,6 +309,17 @@
   </style>
 </head>
 <body class="cds--g10">
+  <script>
+    (function () {
+      const mq = window.matchMedia('(prefers-color-scheme: dark)');
+      const applyTheme = (isDark) => {
+        document.body.classList.toggle('cds--g100', isDark);
+        document.body.classList.toggle('cds--g10', !isDark);
+      };
+      applyTheme(mq.matches);
+      mq.addEventListener('change', (e) => applyTheme(e.matches));
+    })();
+  </script>
   <header class="cds--header" role="banner" aria-label="Walt Disney World Wait Time Tracker">
     <a class="cds--header__name" href="#">
       <span class="cds--header__name--prefix">WDW</span>&nbsp;Ride Wait Time Tracker
