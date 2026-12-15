@@ -427,72 +427,15 @@
             History
           </button>
         </li>
+        <li class="cds--tabs__nav-item" role="presentation">
+          <button id="tab-btn-notifications" class="cds--tabs__nav-link" type="button" role="tab" aria-selected="false">
+            Notifications
+          </button>
+        </li>
       </ul>
     </div>
 
     <div id="tab-panel-live" class="tab-panel is-active" role="tabpanel" aria-labelledby="tab-btn-live">
-
-    <section class="cds--tile section-tile" aria-label="Trip notification settings">
-      <div class="section-header">
-        <div>
-          <h2 class="section-title">Trip Notification Settings (ntfy)</h2>
-          <p class="section-subtitle">
-            Set a unique ntfy topic per trip so only people subscribed to that trip's topic receive alerts.
-          </p>
-        </div>
-      </div>
-
-      <form id="settings-form">
-        <div class="settings-grid">
-          <div class="cds--form-item cds--text-input-wrapper">
-            <label for="ntfy-topic" class="cds--label">ntfy Topic</label>
-            <div class="topic-row">
-              <input
-                id="ntfy-topic"
-                type="text"
-                class="cds--text-input"
-                placeholder="e.g. wdw-trip-8f3a2c"
-              />
-              <button id="generate-topic-btn" type="button" class="cds--btn cds--btn--secondary cds--btn--sm">
-                Random
-              </button>
-            </div>
-          </div>
-
-          <div class="cds--form-item cds--text-input-wrapper">
-            <label for="ntfy-server" class="cds--label">ntfy Server URL</label>
-            <input
-              id="ntfy-server"
-              type="url"
-              class="cds--text-input"
-              placeholder="https://ntfy.sh"
-            />
-          </div>
-
-          <div class="cds--form-item cds--text-input-wrapper">
-            <label for="cooldown-minutes" class="cds--label">Cooldown (min)</label>
-            <input
-              id="cooldown-minutes"
-              type="number"
-              min="1"
-              max="1440"
-              class="cds--text-input"
-              value="45"
-            />
-          </div>
-        </div>
-
-        <div class="settings-actions">
-          <button id="save-settings-btn" type="submit" class="cds--btn cds--btn--primary cds--btn--sm">
-            Save settings
-          </button>
-          <button id="test-alert-btn" type="button" class="cds--btn cds--btn--tertiary cds--btn--sm">
-            Send test notification
-          </button>
-          <span id="settings-feedback" class="status-feedback"></span>
-        </div>
-      </form>
-    </section>
 
     <section class="cds--tile section-tile" aria-label="Add ride to tracker">
       <div class="section-header">
@@ -602,6 +545,70 @@
         <div id="chart-monthly" class="chart-container"></div>
       </section>
     </div>
+
+    <div id="tab-panel-notifications" class="tab-panel" role="tabpanel" aria-labelledby="tab-btn-notifications">
+      <section class="cds--tile section-tile" aria-label="Trip notification settings">
+        <div class="section-header">
+          <div>
+            <h2 class="section-title">Trip Notification Settings (ntfy)</h2>
+            <p class="section-subtitle">
+              Set a unique ntfy topic per trip so only people subscribed to that trip's topic receive alerts.
+            </p>
+          </div>
+        </div>
+
+        <form id="settings-form">
+          <div class="settings-grid">
+            <div class="cds--form-item cds--text-input-wrapper">
+              <label for="ntfy-topic" class="cds--label">ntfy Topic</label>
+              <div class="topic-row">
+                <input
+                  id="ntfy-topic"
+                  type="text"
+                  class="cds--text-input"
+                  placeholder="e.g. wdw-trip-8f3a2c"
+                />
+                <button id="generate-topic-btn" type="button" class="cds--btn cds--btn--secondary cds--btn--sm">
+                  Random
+                </button>
+              </div>
+            </div>
+
+            <div class="cds--form-item cds--text-input-wrapper">
+              <label for="ntfy-server" class="cds--label">ntfy Server URL</label>
+              <input
+                id="ntfy-server"
+                type="url"
+                class="cds--text-input"
+                placeholder="https://ntfy.sh"
+              />
+            </div>
+
+            <div class="cds--form-item cds--text-input-wrapper">
+              <label for="cooldown-minutes" class="cds--label">Cooldown (min)</label>
+              <input
+                id="cooldown-minutes"
+                type="number"
+                min="1"
+                max="1440"
+                class="cds--text-input"
+                value="45"
+              />
+            </div>
+          </div>
+
+          <div class="settings-actions">
+            <button id="save-settings-btn" type="submit" class="cds--btn cds--btn--primary cds--btn--sm">
+              Save settings
+            </button>
+            <button id="test-alert-btn" type="button" class="cds--btn cds--btn--tertiary cds--btn--sm">
+              Send test notification
+            </button>
+            <span id="settings-feedback" class="status-feedback"></span>
+          </div>
+        </form>
+      </section>
+    </div>
   </main>
 
   <footer class="app-footer">
@@ -648,8 +655,10 @@
       errorMessage: document.getElementById('error-message'),
       tabBtnLive: document.getElementById('tab-btn-live'),
       tabBtnHistory: document.getElementById('tab-btn-history'),
+      tabBtnNotifications: document.getElementById('tab-btn-notifications'),
       tabPanelLive: document.getElementById('tab-panel-live'),
       tabPanelHistory: document.getElementById('tab-panel-history'),
+      tabPanelNotifications: document.getElementById('tab-panel-notifications'),
       historyRideSelect: document.getElementById('history-ride-select'),
       dayTodayBtn: document.getElementById('day-today-btn'),
       dayYesterdayBtn: document.getElementById('day-yesterday-btn'),
@@ -1098,13 +1107,22 @@
     function switchTab(tab) {
       activeTab = tab;
       const isLive = tab === 'live';
+      const isHistory = tab === 'history';
+      const isNotifications = tab === 'notifications';
+
       el.tabPanelLive.classList.toggle('is-active', isLive);
-      el.tabPanelHistory.classList.toggle('is-active', !isLive);
+      el.tabPanelHistory.classList.toggle('is-active', isHistory);
+      el.tabPanelNotifications.classList.toggle('is-active', isNotifications);
+
       el.tabBtnLive.parentElement.classList.toggle('cds--tabs__nav-item--selected', isLive);
-      el.tabBtnHistory.parentElement.classList.toggle('cds--tabs__nav-item--selected', !isLive);
+      el.tabBtnHistory.parentElement.classList.toggle('cds--tabs__nav-item--selected', isHistory);
+      el.tabBtnNotifications.parentElement.classList.toggle('cds--tabs__nav-item--selected', isNotifications);
+
       el.tabBtnLive.setAttribute('aria-selected', String(isLive));
-      el.tabBtnHistory.setAttribute('aria-selected', String(!isLive));
-      if (!isLive) {
+      el.tabBtnHistory.setAttribute('aria-selected', String(isHistory));
+      el.tabBtnNotifications.setAttribute('aria-selected', String(isNotifications));
+
+      if (isHistory) {
         populateHistoryRideSelect();
         loadHistory();
       }
@@ -1292,6 +1310,7 @@
 
     el.tabBtnLive.addEventListener('click', () => switchTab('live'));
     el.tabBtnHistory.addEventListener('click', () => switchTab('history'));
+    el.tabBtnNotifications.addEventListener('click', () => switchTab('notifications'));
     el.historyRideSelect.addEventListener('change', () => loadHistory());
 
     el.dayTodayBtn.addEventListener('click', () => {
