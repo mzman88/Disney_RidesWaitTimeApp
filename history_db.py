@@ -1,3 +1,4 @@
+import bisect
 import sqlite3
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -39,6 +40,26 @@ def init_db(db_path: Path) -> None:
                 ON wait_history (recorded_at)
             """
         )
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS weather_history (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                recorded_at TEXT NOT NULL,
+                local_date TEXT NOT NULL,
+                temp_f REAL,
+                precip_in REAL,
+                weather_code INTEGER,
+                condition TEXT NOT NULL,
+                is_rain INTEGER NOT NULL DEFAULT 0
+            )
+            """
+        )
+        conn.execute(
+            """
+            CREATE INDEX IF NOT EXISTS idx_weather_history_date
+                ON weather_history (local_date, recorded_at)
+            """
+        )
         conn.commit()
 
 
@@ -63,6 +84,20 @@ def detect_operating_type(
         except ValueError:
             continue
     return None
+
+
+def any_ride_open(
+    tracked_rides: list[dict[str, Any]],
+    live_data_by_id: dict[str, dict[str, Any]],
+    now_utc: datetime | None = None,
+) -> bool:
+    """Return True if at least one tracked ride is currently within park open hours."""
+    now_local = (now_utc or datetime.now(timezone.utc)).astimezone(PARK_TZ)
+    for ride in tracked_rides:
+        live = live_data_by_id.get(ride["id"])
+        if live and detect_operating_type(live, now_local) is not None:
+            return True
+    return False
 
 
 def record_samples(
@@ -91,6 +126,8 @@ def record_samples(
         wait_raw = live.get("queue", {}).get("STANDBY", {}).get("waitTime")
         wait_minutes = int(wait_raw) if isinstance(wait_raw, (int, float)) else None
         operating_type = detect_operating_type(live, now_local)
+        if operating_type is None:
+            continue
 
         rows.append(
             (
@@ -121,11 +158,44 @@ def record_samples(
         conn.commit()
 
 
+def record_weather(
+    db_path: Path,
+    temp_f: float | None,
+    precip_in: float | None,
+    weather_code: int | None,
+    condition: str,
+    is_rain: bool,
+    recorded_at_utc: datetime | None = None,
+) -> None:
+    """Insert a 15-minute weather snapshot into weather_history."""
+    now_utc = recorded_at_utc or datetime.now(timezone.utc)
+    now_local = now_utc.astimezone(PARK_TZ)
+    with sqlite3.connect(db_path) as conn:
+        conn.execute(
+            """
+            INSERT INTO weather_history (
+                recorded_at, local_date, temp_f, precip_in, weather_code, condition, is_rain
+            ) VALUES (?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                now_utc.isoformat(),
+                now_local.date().isoformat(),
+                temp_f,
+                precip_in,
+                weather_code,
+                condition,
+                1 if is_rain else 0,
+            ),
+        )
+        conn.commit()
+
+
 def prune_old_history(db_path: Path, days: int = RETENTION_DAYS) -> int:
-    """Delete history rows older than `days` days."""
+    """Delete wait and weather history rows older than `days` days."""
     cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
     with sqlite3.connect(db_path) as conn:
         cur = conn.execute("DELETE FROM wait_history WHERE recorded_at < ?", (cutoff,))
+        conn.execute("DELETE FROM weather_history WHERE recorded_at < ?", (cutoff,))
         conn.commit()
         return cur.rowcount
 
@@ -230,6 +300,51 @@ def query_ride_history(
             for row in monthly_rows
         ]
 
+        # Also fetch all open-hours samples (including DOWN) for target_date to compute weather correlation
+        day_all_rows = conn.execute(
+            """
+            SELECT recorded_at, status, wait_minutes
+            FROM wait_history
+            WHERE ride_id = ?
+              AND local_date = ?
+              AND operating_type IS NOT NULL
+            ORDER BY recorded_at ASC
+            """,
+            (ride_id, target_date),
+        ).fetchall()
+
+        # 4. Weather series for target_date, aligned to this ride's open-hours window
+        if day_all_rows:
+            open_start = day_all_rows[0]["recorded_at"]
+            open_end = day_all_rows[-1]["recorded_at"]
+            weather_rows = conn.execute(
+                """
+                SELECT recorded_at, temp_f, precip_in, weather_code, condition, is_rain
+                FROM weather_history
+                WHERE local_date = ?
+                  AND recorded_at >= ?
+                  AND recorded_at <= ?
+                ORDER BY recorded_at ASC
+                """,
+                (target_date, open_start, open_end),
+            ).fetchall()
+        else:
+            weather_rows = []
+
+        weather_series = [
+            {
+                "time": row["recorded_at"],
+                "tempF": row["temp_f"],
+                "precipIn": row["precip_in"],
+                "weatherCode": row["weather_code"],
+                "condition": row["condition"],
+                "isRain": bool(row["is_rain"]),
+            }
+            for row in weather_rows
+        ]
+
+    weather_summary = compute_weather_summary(day_all_rows, weather_series)
+
     return {
         "rideId": ride_id,
         "day": day,
@@ -237,4 +352,86 @@ def query_ride_history(
         "dailySeries": daily_series,
         "weeklyAverages": weekly_averages,
         "monthlyAverages": monthly_averages,
+        "weatherSeries": weather_series,
+        "weatherSummary": weather_summary,
+    }
+
+
+def compute_weather_summary(
+    day_all_rows: list[Any], weather_series: list[dict[str, Any]]
+) -> dict[str, Any]:
+    """Correlate open-hours wait/down samples with nearest weather snapshot (±20 min)."""
+    temps = [w["tempF"] for w in weather_series if isinstance(w.get("tempF"), (int, float))]
+    rain_samples = sum(1 for w in weather_series if w.get("isRain"))
+
+    if not weather_series or not day_all_rows:
+        return {
+            "avgWaitDry": None,
+            "avgWaitRain": None,
+            "tempMin": round(min(temps), 1) if temps else None,
+            "tempMax": round(max(temps), 1) if temps else None,
+            "downDuringRainMinutes": 0,
+            "rainSamples": rain_samples,
+        }
+
+    weather_ts: list[tuple[float, bool]] = []
+    for w in weather_series:
+        try:
+            ts = datetime.fromisoformat(w["time"]).timestamp()
+            weather_ts.append((ts, bool(w["isRain"])))
+        except ValueError:
+            continue
+
+    if not weather_ts:
+        return {
+            "avgWaitDry": None,
+            "avgWaitRain": None,
+            "tempMin": round(min(temps), 1) if temps else None,
+            "tempMax": round(max(temps), 1) if temps else None,
+            "downDuringRainMinutes": 0,
+            "rainSamples": rain_samples,
+        }
+
+    ts_keys = [item[0] for item in weather_ts]
+    dry_waits: list[int] = []
+    rain_waits: list[int] = []
+    down_during_rain = 0
+
+    for row in day_all_rows:
+        try:
+            sample_ts = datetime.fromisoformat(row["recorded_at"]).timestamp()
+        except ValueError:
+            continue
+
+        idx = bisect.bisect_left(ts_keys, sample_ts)
+        best_idx = None
+        best_diff = 20 * 60 + 1
+        for candidate in (idx - 1, idx):
+            if 0 <= candidate < len(ts_keys):
+                diff = abs(ts_keys[candidate] - sample_ts)
+                if diff < best_diff:
+                    best_diff = diff
+                    best_idx = candidate
+
+        if best_idx is None:
+            continue
+
+        is_rain = weather_ts[best_idx][1]
+        status = row["status"]
+        wait = row["wait_minutes"]
+        if status == "OPERATING" and isinstance(wait, (int, float)):
+            if is_rain:
+                rain_waits.append(int(wait))
+            else:
+                dry_waits.append(int(wait))
+        elif status == "DOWN" and is_rain:
+            down_during_rain += 1
+
+    return {
+        "avgWaitDry": round(sum(dry_waits) / len(dry_waits), 1) if dry_waits else None,
+        "avgWaitRain": round(sum(rain_waits) / len(rain_waits), 1) if rain_waits else None,
+        "tempMin": round(min(temps), 1) if temps else None,
+        "tempMax": round(max(temps), 1) if temps else None,
+        "downDuringRainMinutes": down_during_rain,
+        "rainSamples": rain_samples,
     }

@@ -384,6 +384,32 @@
       color: var(--cds-text-secondary, #525252);
       font-size: 0.875rem;
     }
+
+    .weather-summary-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr));
+      gap: 0.75rem;
+      margin-bottom: 1.25rem;
+    }
+
+    .weather-stat {
+      padding: 0.75rem 1rem;
+      background-color: var(--cds-layer-02, #ffffff);
+      border: 1px solid var(--cds-border-subtle-01, #e0e0e0);
+    }
+
+    .weather-stat-label {
+      font-size: 0.75rem;
+      color: var(--cds-text-secondary, #525252);
+      margin: 0 0 0.25rem;
+    }
+
+    .weather-stat-value {
+      font-family: var(--cds-font-mono);
+      font-size: 1.125rem;
+      font-weight: 600;
+      margin: 0;
+    }
   </style>
 </head>
 <body class="cds--g10">
@@ -517,12 +543,13 @@
       <section class="cds--tile chart-tile">
         <div class="section-header">
           <div>
-            <h3 id="daily-chart-title" class="section-title">Open-Hours Wait Times</h3>
+            <h3 id="daily-chart-title" class="section-title">Open-Hours Wait Times &amp; Weather</h3>
             <p class="section-subtitle">
-              Only OPERATING samples during park open hours. Early Entry and Extended Evening are highlighted separately.
+              Wait times (left axis) aligned with 15-minute WDW temperature &amp; rain/storm periods (right axis).
             </p>
           </div>
         </div>
+        <div id="weather-summary" class="weather-summary-grid"></div>
         <div id="chart-daily" class="chart-container"></div>
       </section>
 
@@ -669,6 +696,7 @@
       dayYesterdayBtn: document.getElementById('day-yesterday-btn'),
       operatingWindows: document.getElementById('operating-windows'),
       dailyChartTitle: document.getElementById('daily-chart-title'),
+      weatherSummary: document.getElementById('weather-summary'),
       chartDaily: document.getElementById('chart-daily'),
       chartWeekly: document.getElementById('chart-weekly'),
       chartMonthly: document.getElementById('chart-monthly'),
@@ -1205,43 +1233,163 @@
       return `${weekday} ${monthDay}`;
     }
 
+    function renderWeatherSummary(summary) {
+      el.weatherSummary.innerHTML = '';
+      if (!summary) return;
+
+      const dryText = typeof summary.avgWaitDry === 'number' ? `${summary.avgWaitDry} min` : '--';
+      let rainText = 'No rain';
+      if (typeof summary.avgWaitRain === 'number') {
+        const diff =
+          typeof summary.avgWaitDry === 'number'
+            ? Math.round((summary.avgWaitRain - summary.avgWaitDry) * 10) / 10
+            : null;
+        const diffStr = diff === null ? '' : ` (${diff >= 0 ? '+' : ''}${diff})`;
+        rainText = `${summary.avgWaitRain} min${diffStr}`;
+      } else if (summary.rainSamples > 0) {
+        rainText = '--';
+      }
+
+      const tempText =
+        typeof summary.tempMin === 'number' && typeof summary.tempMax === 'number'
+          ? `${summary.tempMin}°F – ${summary.tempMax}°F`
+          : '--';
+
+      const downText = `${summary.downDuringRainMinutes ?? 0} min`;
+
+      const stats = [
+        { label: 'Avg Wait (Dry)', value: dryText },
+        { label: 'Avg Wait (Rain / Storm)', value: rainText },
+        { label: 'Temp Range', value: tempText },
+        { label: 'DOWN During Rain', value: downText },
+      ];
+
+      for (const s of stats) {
+        const card = document.createElement('div');
+        card.className = 'weather-stat';
+        const lbl = document.createElement('p');
+        lbl.className = 'weather-stat-label';
+        lbl.textContent = s.label;
+        const val = document.createElement('p');
+        val.className = 'weather-stat-value';
+        val.textContent = s.value;
+        card.append(lbl, val);
+        el.weatherSummary.appendChild(card);
+      }
+    }
+
     function renderHistoryCharts(payload) {
       lastHistoryPayload = payload;
       const theme = getCarbonTheme();
       const dayLabel = payload.day === 'yesterday' ? 'Yesterday' : 'Today';
       el.dailyChartTitle.textContent = `${payload.rideName} — ${dayLabel} (${payload.targetDate})`;
       renderOperatingWindows(payload.operatingHours);
+      renderWeatherSummary(payload.weatherSummary);
 
-      // 1. Daily Line Chart
-      if (!payload.dailySeries || payload.dailySeries.length === 0) {
+      // 1. Daily Combo Chart (Wait Time + Temperature + Rain/Storm)
+      const hasWaits = payload.dailySeries && payload.dailySeries.length > 0;
+      const weatherPts = (payload.weatherSeries || []).filter((w) => typeof w.tempF === 'number');
+      const hasWeather = weatherPts.length > 0;
+
+      if (!hasWaits && !hasWeather) {
         renderEmptyChart(el.chartDaily, 'daily', 'No OPERATING open-hours samples recorded for this day yet.');
       } else {
         const mount = createChartMount(el.chartDaily, 'daily');
-        const dailyData = payload.dailySeries.map((pt) => ({
+        const waitData = (payload.dailySeries || []).map((pt) => ({
           group: pt.operatingType || 'Operating',
           date: pt.time,
           value: pt.waitMinutes,
         }));
-        chartInstances.daily = new Charts.LineChart(mount, {
-          data: dailyData,
-          options: {
-            theme,
-            height: '340px',
-            axes: {
-              bottom: { mapsTo: 'date', scaleType: 'time' },
-              left: { mapsTo: 'value', title: 'Wait (min)', scaleType: 'linear' },
+        const tempData = weatherPts.map((w) => ({
+          group: 'Temperature (°F)',
+          date: w.time,
+          value: w.tempF,
+        }));
+        const rainData = (payload.weatherSeries || [])
+          .filter((w) => w.isRain)
+          .map((w) => ({
+            group: 'Rain / Storm',
+            date: w.time,
+            value: 15,
+          }));
+
+        const comboData = [...waitData, ...tempData, ...rainData];
+
+        if (hasWeather) {
+          const comboTypes = [
+            {
+              type: 'line',
+              correspondingDatasets: ['Early Entry', 'Operating', 'Extended Evening'],
             },
-            color: {
-              scale: {
-                'Early Entry': '#8a3ffc',
-                Operating: '#0f62fe',
-                'Extended Evening': '#009d9a',
+            {
+              type: 'line',
+              options: { points: { enabled: false }, curve: 'curveMonotoneX' },
+              correspondingDatasets: ['Temperature (°F)'],
+            },
+          ];
+          if (rainData.length > 0) {
+            comboTypes.push({
+              type: 'simple-bar',
+              correspondingDatasets: ['Rain / Storm'],
+            });
+          }
+
+          chartInstances.daily = new Charts.ComboChart(mount, {
+            data: comboData,
+            options: {
+              theme,
+              height: '360px',
+              axes: {
+                bottom: { mapsTo: 'date', scaleType: 'time' },
+                left: {
+                  mapsTo: 'value',
+                  title: 'Wait (min)',
+                  scaleType: 'linear',
+                  correspondingDatasets: ['Early Entry', 'Operating', 'Extended Evening', 'Rain / Storm'],
+                },
+                right: {
+                  mapsTo: 'value',
+                  title: 'Temp (°F)',
+                  scaleType: 'linear',
+                  correspondingDatasets: ['Temperature (°F)'],
+                },
               },
+              comboChartTypes: comboTypes,
+              color: {
+                scale: {
+                  'Early Entry': '#8a3ffc',
+                  Operating: '#0f62fe',
+                  'Extended Evening': '#009d9a',
+                  'Temperature (°F)': '#ff832b',
+                  'Rain / Storm': '#4589ff',
+                },
+              },
+              curve: 'curveMonotoneX',
+              points: { radius: 3 },
             },
-            curve: 'curveMonotoneX',
-            points: { radius: 3 },
-          },
-        });
+          });
+        } else {
+          chartInstances.daily = new Charts.LineChart(mount, {
+            data: waitData,
+            options: {
+              theme,
+              height: '360px',
+              axes: {
+                bottom: { mapsTo: 'date', scaleType: 'time' },
+                left: { mapsTo: 'value', title: 'Wait (min)', scaleType: 'linear' },
+              },
+              color: {
+                scale: {
+                  'Early Entry': '#8a3ffc',
+                  Operating: '#0f62fe',
+                  'Extended Evening': '#009d9a',
+                },
+              },
+              curve: 'curveMonotoneX',
+              points: { radius: 3 },
+            },
+          });
+        }
       }
 
       // 2. Weekly Grouped Bar Chart
