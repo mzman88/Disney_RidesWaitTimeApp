@@ -21,7 +21,7 @@
     rel="stylesheet"
     href="https://cdn.jsdelivr.net/npm/@carbon/charts/dist/styles.min.css"
   />
-  <script src="https://cdn.jsdelivr.net/npm/@carbon/charts/dist/umd/bundle.umd.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@carbon/charts/dist/umd/bundle.umd.js" defer></script>
   <style>
     :root {
       --cds-font-sans: 'IBM Plex Sans', sans-serif;
@@ -705,6 +705,9 @@
     let activeTab = 'live';
     let historyDay = 'today';
     let lastHistoryPayload = null;
+    let lastDashboardSignature = null;
+    let lastHistorySelectSignature = null;
+    let lastHistoryLoadedPollAt = null;
     const chartInstances = { daily: null, weekly: null, monthly: null };
 
     function getCarbonTheme() {
@@ -764,9 +767,21 @@
       if (syncSettingsForm) {
         populateSettingsForm(state.settings);
       }
-      renderDashboard();
+      const dashboardSignature = JSON.stringify({
+        lastPollAt: state.lastPollAt,
+        trackedRides: state.trackedRides,
+        ntfyTopic: state.settings?.ntfyTopic || '',
+      });
+      if (dashboardSignature !== lastDashboardSignature) {
+        lastDashboardSignature = dashboardSignature;
+        renderDashboard();
+      }
       populateHistoryRideSelect();
-      if (activeTab === 'history') {
+      if (
+        activeTab === 'history' &&
+        (historyDay === 'today' || !lastHistoryPayload) &&
+        state.lastPollAt !== lastHistoryLoadedPollAt
+      ) {
         loadHistory();
       }
       const cachedRides = parkRidesCache.get(el.parkSelect.value);
@@ -1134,8 +1149,10 @@
       }
     }, 1000);
 
-    loadState(true);
-    loadRidesForPark(el.parkSelect.value);
+    document.addEventListener('DOMContentLoaded', () => {
+      loadState(true);
+      loadRidesForPark(el.parkSelect.value);
+    });
 
     function switchTab(tab) {
       activeTab = tab;
@@ -1162,6 +1179,12 @@
     }
 
     function populateHistoryRideSelect() {
+      const signature = JSON.stringify(
+        currentState.trackedRides.map((r) => [r.id, r.name, r.parkName])
+      );
+      if (signature === lastHistorySelectSignature) return;
+      lastHistorySelectSignature = signature;
+
       const previous = el.historyRideSelect.value;
       el.historyRideSelect.innerHTML = '';
       if (currentState.trackedRides.length === 0) {
@@ -1455,6 +1478,7 @@
       }
       try {
         const payload = await apiFetch(`/api/history/${rideId}?day=${historyDay}`);
+        lastHistoryLoadedPollAt = currentState.lastPollAt;
         renderHistoryCharts(payload);
       } catch (err) {
         showError(err instanceof Error ? err.message : 'Unable to load history');

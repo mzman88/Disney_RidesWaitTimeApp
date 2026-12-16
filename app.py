@@ -78,6 +78,8 @@ class RideUpdate(BaseModel):
 
 
 state_lock = asyncio.Lock()
+poll_lock = asyncio.Lock()
+http_client: httpx.AsyncClient | None = None
 park_rides_cache: dict[str, list[dict[str, Any]]] = {}
 live_data_by_id: dict[str, dict[str, Any]] = {}
 last_poll_at: str | None = None
@@ -102,12 +104,26 @@ def load_state() -> dict[str, Any]:
     return json.loads(json.dumps(DEFAULT_STATE))
 
 
-def save_state() -> None:
+def _write_state_text(serialized: str) -> None:
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     tmp_file = STATE_FILE.with_suffix(".tmp")
-    with tmp_file.open("w", encoding="utf-8") as f:
-        json.dump(app_state, f, indent=2)
+    tmp_file.write_text(serialized, encoding="utf-8")
     tmp_file.replace(STATE_FILE)
+
+
+def save_state() -> None:
+    _write_state_text(json.dumps(app_state, indent=2))
+
+
+async def save_state_async() -> None:
+    serialized = json.dumps(app_state, indent=2)
+    await asyncio.to_thread(_write_state_text, serialized)
+
+
+def get_http_client() -> httpx.AsyncClient:
+    if http_client is None:
+        raise RuntimeError("HTTP client is not initialized")
+    return http_client
 
 
 def utc_now_iso() -> str:
@@ -134,9 +150,8 @@ async def send_ntfy_notification(
         "tags": [t.strip() for t in tags.split(",") if t.strip()],
         "priority": priority,
     }
-    async with httpx.AsyncClient(timeout=10.0) as client:
-        resp = await client.post(clean_server, json=payload)
-        resp.raise_for_status()
+    resp = await get_http_client().post(clean_server, json=payload, timeout=10.0)
+    resp.raise_for_status()
 
 
 def cooldown_elapsed(last_alerted_iso: str | None, cooldown_minutes: int) -> bool:
@@ -150,7 +165,10 @@ def cooldown_elapsed(last_alerted_iso: str | None, cooldown_minutes: int) -> boo
         return True
 
 
-async def evaluate_alerts() -> None:
+def collect_pending_alerts() -> tuple[
+    list[tuple[dict[str, Any] | None, str, str, str, str, str]], bool
+]:
+    """Evaluate tracked rides against live data under state_lock; return pending alerts and whether state changed."""
     settings = app_state["settings"]
     topic = (settings.get("ntfyTopic") or "").strip()
     server = (settings.get("ntfyServer") or "https://ntfy.sh").strip()
@@ -210,10 +228,7 @@ async def evaluate_alerts() -> None:
 
         # Ride is operating and at or below threshold
         if ride.get("alertEnabled") and topic:
-            should_alert = (not was_below) or cooldown_elapsed(
-                ride.get("lastAlertedAt"), cooldown_minutes
-            )
-            if should_alert and cooldown_elapsed(ride.get("lastAlertedAt"), cooldown_minutes):
+            if (not was_below) or cooldown_elapsed(ride.get("lastAlertedAt"), cooldown_minutes):
                 title = f"{ride_name}: {int(wait_time)} min wait"
                 body = (
                     f"{ride_name} at {park_name} is now {int(wait_time)} min "
@@ -227,17 +242,35 @@ async def evaluate_alerts() -> None:
             ride["wasBelowThreshold"] = True
             state_changed = True
 
-    for alerted_ride, server_url, topic_name, title, body, tags in notifications_to_send:
-        try:
-            await send_ntfy_notification(server_url, topic_name, title, body, tags=tags)
-            if alerted_ride is not None:
-                alerted_ride["lastAlertedAt"] = utc_now_iso()
-                state_changed = True
-        except Exception as exc:
-            print(f"[ntfy] Failed to send alert: {exc}")
+    return notifications_to_send, state_changed
 
-    if state_changed:
-        save_state()
+
+async def dispatch_alerts(
+    notifications_to_send: list[tuple[dict[str, Any] | None, str, str, str, str, str]],
+    state_changed: bool,
+) -> None:
+    """Send pending ntfy notifications outside state_lock, then persist any state updates."""
+    if notifications_to_send:
+        results = await asyncio.gather(
+            *[
+                send_ntfy_notification(server_url, topic_name, title, body, tags=tags)
+                for _, server_url, topic_name, title, body, tags in notifications_to_send
+            ],
+            return_exceptions=True,
+        )
+        now_iso = utc_now_iso()
+        async with state_lock:
+            for (alerted_ride, *_), result in zip(notifications_to_send, results):
+                if isinstance(result, Exception):
+                    print(f"[ntfy] Failed to send alert: {result}")
+                elif alerted_ride is not None:
+                    alerted_ride["lastAlertedAt"] = now_iso
+                    state_changed = True
+            if state_changed:
+                await save_state_async()
+    elif state_changed:
+        async with state_lock:
+            await save_state_async()
 
 
 def classify_weather_code(code: int | None, precip_in: float | None) -> tuple[str, bool]:
@@ -266,16 +299,16 @@ async def fetch_and_record_weather(now_utc: datetime) -> None:
             "precipitation_unit": "inch",
             "timezone": "America/New_York",
         }
-        async with httpx.AsyncClient(timeout=10.0) as client:
-            resp = await client.get(OPEN_METEO_URL, params=params)
-            resp.raise_for_status()
-            current = resp.json().get("current") or {}
+        resp = await get_http_client().get(OPEN_METEO_URL, params=params, timeout=10.0)
+        resp.raise_for_status()
+        current = resp.json().get("current") or {}
 
         temp_f = current.get("temperature_2m")
         precip_in = current.get("precipitation")
         weather_code = current.get("weather_code")
         condition, is_rain = classify_weather_code(weather_code, precip_in)
-        record_weather(
+        await asyncio.to_thread(
+            record_weather,
             HISTORY_DB,
             temp_f=temp_f,
             precip_in=precip_in,
@@ -289,18 +322,19 @@ async def fetch_and_record_weather(now_utc: datetime) -> None:
 
 
 async def poll_all_parks() -> None:
-    global last_poll_at, last_poll_error
+    global last_poll_at, last_poll_error, last_history_recorded_at, last_pruned_at, last_weather_recorded_at
 
-    async with state_lock:
-        unique_parks = sorted({r["parkId"] for r in app_state["trackedRides"]})
+    async with poll_lock:
+        async with state_lock:
+            unique_parks = sorted({r["parkId"] for r in app_state["trackedRides"]})
 
-    if not unique_parks:
-        last_poll_at = utc_now_iso()
-        last_poll_error = None
-        return
+        if not unique_parks:
+            last_poll_at = utc_now_iso()
+            last_poll_error = None
+            return
 
-    try:
-        async with httpx.AsyncClient(timeout=15.0) as client:
+        try:
+            client = get_http_client()
             responses = await asyncio.gather(
                 *[client.get(f"{API_BASE}/{park_id}/live") for park_id in unique_parks]
             )
@@ -310,19 +344,23 @@ async def poll_all_parks() -> None:
                 for item in payload.get("liveData", []):
                     live_data_by_id[item["id"]] = item
 
-        last_poll_at = utc_now_iso()
-        last_poll_error = None
+            last_poll_at = utc_now_iso()
+            last_poll_error = None
 
-        now_utc = datetime.now(timezone.utc)
-        async with state_lock:
-            await evaluate_alerts()
-            global last_history_recorded_at, last_pruned_at
+            now_utc = datetime.now(timezone.utc)
+            async with state_lock:
+                notifications_to_send, state_changed = collect_pending_alerts()
+                rides_snapshot = list(app_state["trackedRides"])
+                live_snapshot = dict(live_data_by_id)
+
+            await dispatch_alerts(notifications_to_send, state_changed)
+
             if (
                 last_history_recorded_at is None
                 or (now_utc - last_history_recorded_at).total_seconds() >= 55
             ):
-                record_samples(
-                    HISTORY_DB, app_state["trackedRides"], live_data_by_id, now_utc
+                await asyncio.to_thread(
+                    record_samples, HISTORY_DB, rides_snapshot, live_snapshot, now_utc
                 )
                 last_history_recorded_at = now_utc
 
@@ -330,20 +368,18 @@ async def poll_all_parks() -> None:
                 last_pruned_at is None
                 or (now_utc - last_pruned_at).total_seconds() >= 3600
             ):
-                prune_old_history(HISTORY_DB)
+                await asyncio.to_thread(prune_old_history, HISTORY_DB)
                 last_pruned_at = now_utc
 
-            is_open = any_ride_open(app_state["trackedRides"], live_data_by_id, now_utc)
-
-        global last_weather_recorded_at
-        if is_open and (
-            last_weather_recorded_at is None
-            or (now_utc - last_weather_recorded_at).total_seconds() >= WEATHER_INTERVAL_SECONDS
-        ):
-            await fetch_and_record_weather(now_utc)
-            last_weather_recorded_at = now_utc
-    except Exception as exc:
-        last_poll_error = str(exc)
+            is_open = any_ride_open(rides_snapshot, live_snapshot, now_utc)
+            if is_open and (
+                last_weather_recorded_at is None
+                or (now_utc - last_weather_recorded_at).total_seconds() >= WEATHER_INTERVAL_SECONDS
+            ):
+                await fetch_and_record_weather(now_utc)
+                last_weather_recorded_at = now_utc
+        except Exception as exc:
+            last_poll_error = str(exc)
 
 
 async def background_poller() -> None:
@@ -354,12 +390,13 @@ async def background_poller() -> None:
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
-    global app_state, last_pruned_at
+    global app_state, http_client, last_pruned_at
     app_state = load_state()
     save_state()
     init_db(HISTORY_DB)
     prune_old_history(HISTORY_DB)
     last_pruned_at = datetime.now(timezone.utc)
+    http_client = httpx.AsyncClient(timeout=15.0)
     task = asyncio.create_task(background_poller())
     try:
         yield
@@ -369,6 +406,9 @@ async def lifespan(_: FastAPI):
             await task
         except asyncio.CancelledError:
             pass
+        if http_client is not None:
+            await http_client.aclose()
+            http_client = None
 
 
 app = FastAPI(title="WDW Ride Wait Time Tracker", lifespan=lifespan)
@@ -408,7 +448,7 @@ async def update_settings(payload: SettingsUpdate) -> dict[str, Any]:
             "ntfyTopic": payload.ntfyTopic.strip(),
             "cooldownMinutes": payload.cooldownMinutes,
         }
-        save_state()
+        await save_state_async()
         return {"settings": app_state["settings"]}
 
 
@@ -441,17 +481,16 @@ async def get_park_rides(park_id: str) -> dict[str, Any]:
         raise HTTPException(status_code=404, detail="Unknown park ID")
 
     if park_id not in park_rides_cache:
-        async with httpx.AsyncClient(timeout=15.0) as client:
-            resp = await client.get(f"{API_BASE}/{park_id}/children")
-            resp.raise_for_status()
-            data = resp.json()
-            rides = [
-                {"id": item["id"], "name": item["name"], "parkId": park_id}
-                for item in data.get("children", [])
-                if item.get("entityType") == "ATTRACTION"
-            ]
-            rides.sort(key=lambda r: r["name"])
-            park_rides_cache[park_id] = rides
+        resp = await get_http_client().get(f"{API_BASE}/{park_id}/children")
+        resp.raise_for_status()
+        data = resp.json()
+        rides = [
+            {"id": item["id"], "name": item["name"], "parkId": park_id}
+            for item in data.get("children", [])
+            if item.get("entityType") == "ATTRACTION"
+        ]
+        rides.sort(key=lambda r: r["name"])
+        park_rides_cache[park_id] = rides
 
     return {"parkId": park_id, "parkName": PARKS[park_id], "rides": park_rides_cache[park_id]}
 
@@ -477,12 +516,14 @@ async def add_ride(payload: RideCreate) -> dict[str, Any]:
             raise HTTPException(status_code=409, detail="Ride is already tracked")
 
         app_state["trackedRides"].append(new_ride)
-        save_state()
+        await save_state_async()
 
-    await poll_all_parks()
+    if payload.id not in live_data_by_id:
+        await poll_all_parks()
     async with state_lock:
-        if payload.id in live_data_by_id:
-            record_samples(HISTORY_DB, [new_ride], live_data_by_id)
+        live_snapshot = dict(live_data_by_id)
+    if payload.id in live_snapshot:
+        await asyncio.to_thread(record_samples, HISTORY_DB, [new_ride], live_snapshot)
     return await get_state()
 
 
@@ -497,7 +538,7 @@ async def update_ride(ride_id: str, payload: RideUpdate) -> dict[str, Any]:
                     snapped = max(5, min(300, round(payload.thresholdMinutes / 5) * 5))
                     ride["thresholdMinutes"] = snapped
                     ride["wasBelowThreshold"] = False
-                save_state()
+                await save_state_async()
                 return {"ride": ride}
     raise HTTPException(status_code=404, detail="Tracked ride not found")
 
@@ -509,7 +550,7 @@ async def delete_ride(ride_id: str) -> dict[str, Any]:
         app_state["trackedRides"] = [r for r in app_state["trackedRides"] if r["id"] != ride_id]
         if len(app_state["trackedRides"]) == before:
             raise HTTPException(status_code=404, detail="Tracked ride not found")
-        save_state()
+        await save_state_async()
     return await get_state()
 
 
@@ -530,7 +571,7 @@ async def get_ride_history(
             raise HTTPException(status_code=404, detail="Tracked ride not found")
         live = live_data_by_id.get(ride_id) or {}
 
-    history = query_ride_history(HISTORY_DB, ride_id, day=day)
+    history = await asyncio.to_thread(query_ride_history, HISTORY_DB, ride_id, day=day)
     history["rideName"] = live.get("name") or ride["name"]
     history["parkName"] = PARKS.get(ride["parkId"], "Walt Disney World")
     history["operatingHours"] = live.get("operatingHours") or []
