@@ -9,7 +9,6 @@
   };
 
   const LAST_STATE_CACHE_KEY = 'wdw_last_state_v2';
-  const SHOWS_COLLAPSED_KEY = 'wdw_shows_collapsed';
 
   const THEME_CHART_PALETTES = {
     carbon: {
@@ -92,7 +91,6 @@
     profiles: [],
     activeTimers: [],
     rideLogsSummary: null,
-    shows: [],
     recordAllParkRides: false,
     lastPollAt: null,
     lastPollError: null,
@@ -109,8 +107,9 @@
   let lastHistorySelectSignature = null;
   let lastHistoryLoadedPollAt = null;
   let lastProfilesSignature = null;
-  let lastShowsSignature = null;
   let lastRecapSignature = null;
+  let parkRidesAbort = null;
+  let parkPulseAbort = null;
   let isFetchingState = false;
   let sseConnected = false;
   let eventSource = null;
@@ -143,11 +142,6 @@
     profilesList: document.getElementById('profiles-list'),
     profileSaveForm: document.getElementById('profile-save-form'),
     profileNameInput: document.getElementById('profile-name-input'),
-    showsStrip: document.getElementById('shows-strip'),
-    showsStripHeader: document.getElementById('shows-strip-header'),
-    showsStripCount: document.getElementById('shows-strip-count'),
-    showsStripToggle: document.getElementById('shows-strip-toggle'),
-    showsStripBody: document.getElementById('shows-strip-body'),
     addRideSection: document.getElementById('add-ride-section'),
     toggleAddRideBtn: document.getElementById('toggle-add-ride-btn'),
     parkSelect: document.getElementById('park-select'),
@@ -314,19 +308,38 @@
   }
 
   async function apiFetch(url, options = {}) {
-    const resp = await fetch(url, {
-      headers: { 'Content-Type': 'application/json', ...(options.headers || {}) },
-      ...options,
-    });
-    if (!resp.ok) {
-      let detail = `HTTP ${resp.status}`;
-      try {
-        const errData = await resp.json();
-        if (errData.detail) detail = errData.detail;
-      } catch (_) {}
-      throw new Error(detail);
+    const { timeoutMs = 12000, signal: externalSignal, headers, ...rest } = options;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    const onExternalAbort = () => controller.abort();
+    if (externalSignal) {
+      if (externalSignal.aborted) controller.abort();
+      else externalSignal.addEventListener('abort', onExternalAbort, { once: true });
     }
-    return resp.json();
+    try {
+      const resp = await fetch(url, {
+        headers: { 'Content-Type': 'application/json', ...(headers || {}) },
+        signal: controller.signal,
+        ...rest,
+      });
+      if (!resp.ok) {
+        let detail = `HTTP ${resp.status}`;
+        try {
+          const errData = await resp.json();
+          if (errData.detail) detail = errData.detail;
+        } catch (_) {}
+        throw new Error(detail);
+      }
+      return await resp.json();
+    } catch (err) {
+      if (err && err.name === 'AbortError') {
+        throw new Error(externalSignal?.aborted ? 'Request cancelled' : 'Request timed out');
+      }
+      throw err;
+    } finally {
+      clearTimeout(timer);
+      if (externalSignal) externalSignal.removeEventListener('abort', onExternalAbort);
+    }
   }
 
   // -------------------------------------------------------------------------
@@ -441,7 +454,6 @@
 
     syncDashboardCards();
     renderProfilesBar();
-    renderShowsStrip();
     renderTripRecap();
     populateHistoryRideSelect();
 
@@ -1129,52 +1141,6 @@
   }
 
   // -------------------------------------------------------------------------
-  // Showtimes, Parades & Fireworks Strip
-  // -------------------------------------------------------------------------
-  function renderShowsStrip() {
-    const shows = currentState.shows || [];
-    const upcomingOnly = shows.filter((s) => s.upcomingShowtimes && s.upcomingShowtimes.length > 0);
-    const displayShows = upcomingOnly.length > 0 ? upcomingOnly : shows;
-    const sig = JSON.stringify(displayShows.map((s) => [s.id, s.nextShowtime, s.upcomingShowtimes?.length]));
-    if (sig === lastShowsSignature) return;
-    lastShowsSignature = sig;
-
-    if (displayShows.length === 0) {
-      el.showsStrip.classList.add('is-empty');
-      return;
-    }
-
-    el.showsStrip.classList.remove('is-empty');
-    el.showsStripCount.textContent = `${upcomingOnly.length} upcoming`;
-    el.showsStripBody.innerHTML = '';
-
-    for (const show of displayShows.slice(0, 20)) {
-      const pill = document.createElement('div');
-      pill.className = 'show-pill';
-
-      const park = document.createElement('p');
-      park.className = 'show-pill-park';
-      park.textContent = show.parkName;
-
-      const name = document.createElement('p');
-      name.className = 'show-pill-name';
-      name.textContent = show.name;
-      name.title = show.name;
-
-      const times = document.createElement('p');
-      times.className = 'show-pill-times';
-      const list = (show.upcomingShowtimes && show.upcomingShowtimes.length > 0
-        ? show.upcomingShowtimes
-        : show.showtimes
-      ).slice(0, 3);
-      times.textContent = list.map((t) => formatTime(t.startTime, false)).join(' · ');
-
-      pill.append(park, name, times);
-      el.showsStripBody.appendChild(pill);
-    }
-  }
-
-  // -------------------------------------------------------------------------
   // Trip Recap Card ("I'm In Line!" Actual vs. Posted)
   // -------------------------------------------------------------------------
   function renderTripRecap() {
@@ -1385,10 +1351,16 @@
         ? 'cds--btn cds--btn--primary cds--btn--sm'
         : 'cds--btn cds--btn--secondary cds--btn--sm';
     }
+    if (parkPulseAbort) parkPulseAbort.abort();
+    const ctrl = new AbortController();
+    parkPulseAbort = ctrl;
+    el.pulseAllTitle.textContent = 'Loading park attractions…';
     try {
-      const data = await apiFetch(`/api/parks/${parkId}/pulse`);
+      const data = await apiFetch(`/api/parks/${parkId}/pulse`, { signal: ctrl.signal });
+      if (parkPulseAbort !== ctrl) return;
       renderParkPulse(data);
     } catch (err) {
+      if (err && err.message === 'Request cancelled') return;
       showError(err instanceof Error ? err.message : 'Unable to load Park Pulse');
     }
   }
@@ -1397,6 +1369,10 @@
   // Ride Picker
   // -------------------------------------------------------------------------
   async function loadRidesForPark(parkId) {
+    if (parkRidesAbort) parkRidesAbort.abort();
+    const ctrl = new AbortController();
+    parkRidesAbort = ctrl;
+
     el.rideSelect.disabled = true;
     el.addRideBtn.disabled = true;
     el.rideSelect.innerHTML = '<option value="">Loading rides…</option>';
@@ -1404,12 +1380,14 @@
     try {
       let rides = parkRidesCache.get(parkId);
       if (!rides) {
-        const data = await apiFetch(`/api/parks/${parkId}/rides`);
+        const data = await apiFetch(`/api/parks/${parkId}/rides`, { signal: ctrl.signal });
+        if (parkRidesAbort !== ctrl) return;
         rides = data.rides || [];
         parkRidesCache.set(parkId, rides);
       }
       renderRideOptions(rides);
     } catch (err) {
+      if (err && err.message === 'Request cancelled') return;
       el.rideSelect.innerHTML = '<option value="">Unable to load rides</option>';
       showError(err instanceof Error ? err.message : 'Network error loading rides');
     }
@@ -2230,22 +2208,6 @@
     } catch (err) {
       showError(err instanceof Error ? err.message : 'Failed to save preset');
     }
-  });
-
-  // Showtimes strip toggle
-  const setShowsCollapsed = (collapsed) => {
-    el.showsStrip.classList.toggle('is-collapsed', collapsed);
-    el.showsStripToggle.setAttribute('aria-expanded', String(!collapsed));
-    el.showsStripToggle.textContent = collapsed ? 'Show' : 'Hide';
-    try { localStorage.setItem(SHOWS_COLLAPSED_KEY, collapsed ? '1' : '0'); } catch (_) {}
-  };
-  try {
-    const savedCollapsed = localStorage.getItem(SHOWS_COLLAPSED_KEY);
-    setShowsCollapsed(savedCollapsed !== '0');
-  } catch (_) {}
-
-  el.showsStripHeader.addEventListener('click', () => {
-    setShowsCollapsed(!el.showsStrip.classList.contains('is-collapsed'));
   });
 
   // Ride picker & add form

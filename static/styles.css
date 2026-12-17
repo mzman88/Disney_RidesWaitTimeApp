@@ -280,89 +280,6 @@ body {
   color: var(--cds-text-primary, #161616);
 }
 
-/* Showtimes, Parades & Fireworks Strip */
-.shows-strip {
-  padding: 0.75rem 1.25rem;
-  margin-bottom: 1rem;
-}
-
-.shows-strip.is-empty {
-  display: none;
-}
-
-.shows-strip-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.75rem;
-  cursor: pointer;
-}
-
-.shows-strip-title {
-  font-size: 0.875rem;
-  font-weight: 600;
-  margin: 0;
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-}
-
-.shows-strip-toggle {
-  background: none;
-  border: 1px solid var(--cds-border-strong-01, #8d8d8d);
-  border-radius: 9999px;
-  padding: 0.1875rem 0.625rem;
-  font-size: 0.75rem;
-  color: inherit;
-  cursor: pointer;
-}
-
-.shows-strip-body {
-  display: flex;
-  gap: 0.625rem;
-  overflow-x: auto;
-  padding-top: 0.75rem;
-  padding-bottom: 0.25rem;
-}
-
-.shows-strip.is-collapsed .shows-strip-body {
-  display: none;
-}
-
-.show-pill {
-  flex: 0 0 auto;
-  min-width: 12.5rem;
-  max-width: 17rem;
-  padding: 0.5rem 0.75rem;
-  border: 1px solid var(--cds-border-subtle-01, #e0e0e0);
-  background-color: var(--cds-layer-02, #ffffff);
-  border-radius: 8px;
-}
-
-.show-pill-park {
-  font-size: 0.6875rem;
-  text-transform: uppercase;
-  letter-spacing: 0.3px;
-  color: var(--cds-text-secondary, #525252);
-  margin: 0 0 0.125rem;
-}
-
-.show-pill-name {
-  font-size: 0.8125rem;
-  font-weight: 600;
-  margin: 0 0 0.25rem;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.show-pill-times {
-  font-family: var(--cds-font-mono);
-  font-size: 0.75rem;
-  color: var(--cds-link-primary, #0f62fe);
-  margin: 0;
-}
-
 /* Picker Form */
 .picker-form {
   display: grid;
@@ -1421,8 +1338,7 @@ body.is-pocket .cds--btn--sm {
 }
 
 body.is-pocket #add-ride-section,
-body.is-pocket .profiles-bar,
-body.is-pocket .shows-strip {
+body.is-pocket .profiles-bar {
   padding: 0.625rem 0.875rem;
   margin-bottom: 0.625rem;
 }

@@ -177,7 +177,6 @@ body[data-theme]:not([data-theme="carbon"]) .alert-meta,
 body[data-theme]:not([data-theme="carbon"]) .weather-stat-label,
 body[data-theme]:not([data-theme="carbon"]) .park-label,
 body[data-theme]:not([data-theme="carbon"]) .profiles-label,
-body[data-theme]:not([data-theme="carbon"]) .show-pill-park,
 body[data-theme]:not([data-theme="carbon"]) .pulse-ride-sub,
 body[data-theme]:not([data-theme="carbon"]) .alert-log-meta,
 body[data-theme]:not([data-theme="carbon"]) .recap-log-meta,
@@ -234,10 +233,6 @@ body[data-theme]:not([data-theme="carbon"]) .sparkline-path {
 
 body[data-theme]:not([data-theme="carbon"]) .sparkline-dot {
   fill: var(--ed-accent);
-}
-
-body[data-theme]:not([data-theme="carbon"]) .show-pill-times {
-  color: var(--ed-accent);
 }
 
 body[data-theme]:not([data-theme="carbon"]) .cds--btn--danger-ghost,
@@ -297,7 +292,6 @@ body[data-theme]:not([data-theme="carbon"]) .history-date-input {
 body[data-theme]:not([data-theme="carbon"]) .alert-box,
 body[data-theme]:not([data-theme="carbon"]) .weather-stat,
 body[data-theme]:not([data-theme="carbon"]) .profile-chip,
-body[data-theme]:not([data-theme="carbon"]) .show-pill,
 body[data-theme]:not([data-theme="carbon"]) .pulse-ride-row,
 body[data-theme]:not([data-theme="carbon"]) .alert-log-item,
 body[data-theme]:not([data-theme="carbon"]) .recap-log-row,

@@ -153,7 +153,6 @@ park_rides_cache: dict[str, list[dict[str, Any]]] = {}
 live_data_by_id: dict[str, dict[str, Any]] = {}
 live_park_by_id: dict[str, str] = {}
 live_insights_by_id: dict[str, dict[str, Any]] = {}
-shows_by_park: dict[str, list[dict[str, Any]]] = {}
 last_poll_at: str | None = None
 last_poll_error: str | None = None
 last_history_recorded_at: datetime | None = None
@@ -204,76 +203,6 @@ def get_http_client() -> httpx.AsyncClient:
 
 def utc_now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
-
-
-def _extract_park_shows(park_id: str, live_items: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Extract SHOW entities with today's showtimes from a park's live payload."""
-    park_name = PARKS.get(park_id, "Walt Disney World")
-    shows: list[dict[str, Any]] = []
-    for item in live_items:
-        if item.get("entityType") != "SHOW":
-            continue
-        raw_showtimes = item.get("showtimes") or []
-        if not raw_showtimes:
-            continue
-        times: list[dict[str, Any]] = []
-        for st in raw_showtimes:
-            start = st.get("startTime")
-            if not start:
-                continue
-            times.append(
-                {
-                    "startTime": start,
-                    "endTime": st.get("endTime"),
-                    "type": st.get("type") or "Performance Time",
-                }
-            )
-        if not times:
-            continue
-        times.sort(key=lambda t: t["startTime"])
-        shows.append(
-            {
-                "id": item.get("id"),
-                "name": item.get("name") or "Show",
-                "parkId": park_id,
-                "parkName": park_name,
-                "status": item.get("status") or "OPERATING",
-                "showtimes": times,
-            }
-        )
-    shows.sort(key=lambda s: (s["showtimes"][0]["startTime"], s["name"]))
-    return shows
-
-
-def _collect_watched_shows(watched_parks: set[str]) -> list[dict[str, Any]]:
-    now_local = datetime.now(PARK_TZ)
-    upcoming: list[dict[str, Any]] = []
-    for park_id in sorted(watched_parks):
-        for show in shows_by_park.get(park_id, []):
-            future_times = []
-            for st in show["showtimes"]:
-                try:
-                    dt = datetime.fromisoformat(st["startTime"])
-                    if dt >= now_local.replace(second=0, microsecond=0):
-                        future_times.append(st)
-                except ValueError:
-                    continue
-            upcoming.append(
-                {
-                    **show,
-                    "upcomingShowtimes": future_times,
-                    "nextShowtime": future_times[0]["startTime"] if future_times else None,
-                }
-            )
-    # Sort upcoming shows first by next showtime, then finished shows at end
-    upcoming.sort(
-        key=lambda s: (
-            0 if s["nextShowtime"] else 1,
-            s["nextShowtime"] or "9999",
-            s["name"],
-        )
-    )
-    return upcoming
 
 
 async def send_ntfy_notification(
@@ -522,7 +451,7 @@ async def fetch_and_record_weather(now_utc: datetime) -> None:
 
 async def _fetch_single_park_live(park_id: str) -> tuple[str, list[dict[str, Any]]]:
     client = get_http_client()
-    resp = await client.get(f"{API_BASE}/{park_id}/live")
+    resp = await client.get(f"{API_BASE}/{park_id}/live", timeout=10.0)
     resp.raise_for_status()
     payload = resp.json()
     return park_id, payload.get("liveData", [])
@@ -565,15 +494,12 @@ async def build_state_payload() -> dict[str, Any]:
         asyncio.to_thread(get_ride_logs_summary, HISTORY_DB),
     )
 
-    shows = _collect_watched_shows(watched_parks)
-
     return {
         "settings": settings,
         "trackedRides": rides_with_live,
         "profiles": profiles,
         "activeTimers": active_timers,
         "rideLogsSummary": ride_logs_summary,
-        "shows": shows,
         "recordAllParkRides": RECORD_ALL_PARK_RIDES,
         "lastPollAt": last_poll_at,
         "lastPollError": last_poll_error,
@@ -640,7 +566,6 @@ async def poll_all_parks() -> None:
                 if item_id:
                     live_data_by_id[item_id] = item
                     live_park_by_id[item_id] = park_id
-            shows_by_park[park_id] = _extract_park_shows(park_id, live_items)
 
         if succeeded_parks == 0:
             last_poll_error = "; ".join(park_errors) or "All park polls failed"
@@ -895,9 +820,12 @@ async def get_park_rides(park_id: str) -> dict[str, Any]:
         raise HTTPException(status_code=404, detail="Unknown park ID")
 
     if park_id not in park_rides_cache:
-        resp = await get_http_client().get(f"{API_BASE}/{park_id}/children")
-        resp.raise_for_status()
-        data = resp.json()
+        try:
+            resp = await get_http_client().get(f"{API_BASE}/{park_id}/children", timeout=10.0)
+            resp.raise_for_status()
+            data = resp.json()
+        except Exception as exc:
+            raise HTTPException(status_code=502, detail=f"Failed to load park rides: {exc}")
         rides = [
             {"id": item["id"], "name": item["name"], "parkId": park_id}
             for item in data.get("children", [])
@@ -928,7 +856,6 @@ async def get_park_pulse(park_id: str) -> dict[str, Any]:
                 if item_id:
                     live_data_by_id[item_id] = item
                     live_park_by_id[item_id] = park_id
-            shows_by_park[park_id] = _extract_park_shows(park_id, live_items)
             park_items = live_items
         except Exception as exc:
             raise HTTPException(status_code=502, detail=f"Failed to load park live data: {exc}")
@@ -998,27 +925,8 @@ async def get_park_pulse(park_id: str) -> dict[str, Any]:
         "walkOns": walk_ons,
         "downRides": down_rides,
         "allRides": attractions,
-        "shows": _collect_watched_shows({park_id}),
         "lastPollAt": last_poll_at,
     }
-
-
-@app.get("/api/shows")
-async def get_shows(park_id: str | None = None) -> dict[str, Any]:
-    if park_id:
-        if park_id not in PARKS:
-            raise HTTPException(status_code=404, detail="Unknown park ID")
-        if park_id not in shows_by_park:
-            try:
-                _, live_items = await _fetch_single_park_live(park_id)
-                shows_by_park[park_id] = _extract_park_shows(park_id, live_items)
-            except Exception as exc:
-                raise HTTPException(status_code=502, detail=f"Failed to load shows: {exc}")
-        return {"shows": _collect_watched_shows({park_id})}
-
-    async with state_lock:
-        watched_parks = {r["parkId"] for r in app_state["trackedRides"]}
-    return {"shows": _collect_watched_shows(watched_parks)}
 
 
 @app.post("/api/rides")

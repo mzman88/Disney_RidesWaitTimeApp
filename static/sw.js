@@ -1,5 +1,5 @@
-const CACHE_NAME = 'wdw-wait-tracker-v2.0';
-const API_CACHE_NAME = 'wdw-wait-api-v2.0';
+const CACHE_NAME = 'wdw-wait-tracker-v2.0.1';
+const API_CACHE_NAME = 'wdw-wait-api-v2.0.1';
 
 const SHELL_ASSETS = [
   '/',
@@ -67,7 +67,10 @@ self.addEventListener('fetch', (event) => {
           }
           return response;
         })
-        .catch(() => caches.match(request))
+        .catch(async () => {
+          const cached = await caches.match(request);
+          return cached || Response.error();
+        })
     );
     return;
   }
