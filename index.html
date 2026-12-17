@@ -349,6 +349,321 @@
       text-decoration: underline;
     }
 
+    /* Theme Settings Panel */
+    .theme-settings-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 1rem;
+      align-items: end;
+    }
+
+    @media (max-width: 56rem) {
+      .theme-settings-grid {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    /* =========================================================
+       Theme 1: Park-Hopper Editorial (data-theme="editorial")
+       ========================================================= */
+    body[data-theme="editorial"] {
+      --ed-bg: #faf8f5;
+      --ed-surface: #ffffff;
+      --ed-surface-2: #f3f0ea;
+      --ed-border: #e7e2d8;
+      --ed-text: #1c1917;
+      --ed-muted: #78716c;
+      --ed-accent: #1d4ed8;
+      --ed-shadow: 0 4px 20px -4px rgba(28, 25, 23, 0.08);
+      background-color: var(--ed-bg);
+      color: var(--ed-text);
+    }
+
+    body[data-theme="editorial"].cds--g100 {
+      --ed-bg: #141312;
+      --ed-surface: #1e1d1b;
+      --ed-surface-2: #282623;
+      --ed-border: #383530;
+      --ed-text: #f5f5f4;
+      --ed-muted: #a8a29e;
+      --ed-accent: #60a5fa;
+      --ed-shadow: 0 8px 24px -6px rgba(0, 0, 0, 0.45);
+    }
+
+    body[data-theme="editorial"] .cds--header {
+      background-color: var(--ed-surface);
+      border-bottom: 1px solid var(--ed-border);
+      color: var(--ed-text);
+    }
+
+    body[data-theme="editorial"] .cds--header__name,
+    body[data-theme="editorial"] .header-countdown {
+      color: var(--ed-text);
+    }
+
+    body[data-theme="editorial"] .cds--tile {
+      background-color: var(--ed-surface);
+      border: 1px solid var(--ed-border);
+      border-radius: 16px;
+      box-shadow: var(--ed-shadow);
+    }
+
+    body[data-theme="editorial"] .cds--btn--primary {
+      background-color: var(--ed-accent);
+      border-radius: 10px;
+    }
+
+    body[data-theme="editorial"] .cds--btn--secondary,
+    body[data-theme="editorial"] .cds--btn--tertiary {
+      border-radius: 10px;
+    }
+
+    body[data-theme="editorial"] .cds--tabs__nav-link {
+      color: var(--ed-muted);
+    }
+
+    body[data-theme="editorial"] .cds--tabs__nav-item--selected .cds--tabs__nav-link {
+      color: var(--ed-text);
+      border-bottom-color: var(--ed-accent);
+    }
+
+    body[data-theme="editorial"] .cds--select-input,
+    body[data-theme="editorial"] .cds--text-input,
+    body[data-theme="editorial"] .threshold-input {
+      background-color: var(--ed-surface-2);
+      border-radius: 10px;
+      border: 1px solid var(--ed-border);
+      color: var(--ed-text);
+    }
+
+    body[data-theme="editorial"] .alert-box,
+    body[data-theme="editorial"] .weather-stat {
+      background-color: var(--ed-surface-2);
+      border-color: var(--ed-border);
+      border-radius: 12px;
+    }
+
+    body[data-theme="editorial"] .wait-card {
+      border-top-width: 4px;
+    }
+
+    body[data-theme="editorial"] .wait-card[data-park="Magic Kingdom"] { border-top-color: #1d4ed8; }
+    body[data-theme="editorial"] .wait-card[data-park="EPCOT"] { border-top-color: #6d28d9; }
+    body[data-theme="editorial"] .wait-card[data-park="Hollywood Studios"] { border-top-color: #b45309; }
+    body[data-theme="editorial"] .wait-card[data-park="Animal Kingdom"] { border-top-color: #047857; }
+
+    body[data-theme="editorial"] .wait-card[data-park="Magic Kingdom"] .park-label { color: #1d4ed8; font-weight: 600; }
+    body[data-theme="editorial"] .wait-card[data-park="EPCOT"] .park-label { color: #6d28d9; font-weight: 600; }
+    body[data-theme="editorial"] .wait-card[data-park="Hollywood Studios"] .park-label { color: #b45309; font-weight: 600; }
+    body[data-theme="editorial"] .wait-card[data-park="Animal Kingdom"] .park-label { color: #047857; font-weight: 600; }
+
+    body[data-theme="editorial"].cds--g100 .wait-card .park-label {
+      color: var(--ed-muted);
+    }
+
+    body[data-theme="editorial"] .wait-display {
+      border-color: var(--ed-border);
+      padding: 0.75rem 1rem;
+      border-radius: 12px;
+      border: 1px solid var(--ed-border);
+      background-color: var(--ed-surface-2);
+    }
+
+    body[data-theme="editorial"] .wait-card[data-wait-tone="short"] .wait-display {
+      background-color: rgba(16, 185, 129, 0.12);
+      border-color: rgba(16, 185, 129, 0.35);
+    }
+    body[data-theme="editorial"] .wait-card[data-wait-tone="short"] .wait-number {
+      color: #047857;
+    }
+    body[data-theme="editorial"].cds--g100 .wait-card[data-wait-tone="short"] .wait-number {
+      color: #6ee7b7;
+    }
+
+    body[data-theme="editorial"] .wait-card[data-wait-tone="moderate"] .wait-display {
+      background-color: rgba(245, 158, 11, 0.12);
+      border-color: rgba(245, 158, 11, 0.35);
+    }
+    body[data-theme="editorial"] .wait-card[data-wait-tone="moderate"] .wait-number {
+      color: #b45309;
+    }
+    body[data-theme="editorial"].cds--g100 .wait-card[data-wait-tone="moderate"] .wait-number {
+      color: #fcd34d;
+    }
+
+    body[data-theme="editorial"] .wait-card[data-wait-tone="busy"] .wait-display,
+    body[data-theme="editorial"] .wait-card[data-wait-tone="down"] .wait-display {
+      background-color: rgba(239, 68, 68, 0.10);
+      border-color: rgba(239, 68, 68, 0.30);
+    }
+    body[data-theme="editorial"] .wait-card[data-wait-tone="busy"] .wait-number,
+    body[data-theme="editorial"] .wait-card[data-wait-tone="down"] .wait-number {
+      color: #b91c1c;
+    }
+    body[data-theme="editorial"].cds--g100 .wait-card[data-wait-tone="busy"] .wait-number,
+    body[data-theme="editorial"].cds--g100 .wait-card[data-wait-tone="down"] .wait-number {
+      color: #fca5a5;
+    }
+
+    /* =========================================================
+       Theme 4: In-Park Pocket (body.is-pocket on mobile)
+       ========================================================= */
+    body.is-pocket {
+      background-color: #ffffff;
+      color: #09090b;
+    }
+
+    body.is-pocket.cds--g100 {
+      background-color: #09090b;
+      color: #f4f4f5;
+    }
+
+    body.is-pocket .app-main {
+      padding-bottom: 5rem;
+    }
+
+    body.is-pocket .tabs-bar {
+      position: fixed;
+      bottom: 0;
+      left: 0;
+      right: 0;
+      z-index: 6000;
+      margin-bottom: 0;
+      background-color: var(--cds-layer-01, #ffffff);
+      border-top: 1px solid var(--cds-border-subtle-01, #cbd5e1);
+      box-shadow: 0 -4px 16px rgba(0, 0, 0, 0.08);
+    }
+
+    body.is-pocket.cds--g100 .tabs-bar {
+      background-color: #18181b;
+      border-top-color: #27272a;
+    }
+
+    body.is-pocket .cds--tabs__nav {
+      display: flex;
+      width: 100%;
+    }
+
+    body.is-pocket .cds--tabs__nav-item {
+      flex: 1;
+    }
+
+    body.is-pocket .cds--tabs__nav-link {
+      width: 100%;
+      justify-content: center;
+      text-align: center;
+      padding-inline: 0.5rem;
+    }
+
+    body.is-pocket .dashboard-grid {
+      grid-template-columns: 1fr;
+      gap: 0.75rem;
+    }
+
+    body.is-pocket .wait-card {
+      padding: 0.875rem;
+      border-radius: 12px;
+      border: 1.5px solid #cbd5e1;
+      border-top-width: 1.5px;
+    }
+
+    body.is-pocket.cds--g100 .wait-card {
+      background-color: #18181b;
+      border-color: #27272a;
+    }
+
+    body.is-pocket .wait-card > div:first-child {
+      display: grid;
+      grid-template-columns: 1fr auto;
+      grid-template-areas:
+        "header wait"
+        "alert alert";
+      column-gap: 0.75rem;
+      row-gap: 0.625rem;
+      align-items: center;
+    }
+
+    body.is-pocket .card-header {
+      grid-area: header;
+      margin-bottom: 0;
+      flex-direction: column;
+      gap: 0.25rem;
+    }
+
+    body.is-pocket .ride-title {
+      font-size: 1rem;
+      font-weight: 600;
+    }
+
+    body.is-pocket .wait-display {
+      grid-area: wait;
+      margin: 0;
+      padding: 0.625rem 0.75rem;
+      border: none;
+      border-radius: 12px;
+      min-width: 4.75rem;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 0.125rem;
+      background-color: #f1f5f9;
+    }
+
+    body.is-pocket.cds--g100 .wait-display {
+      background-color: #27272a;
+    }
+
+    body.is-pocket .wait-number {
+      font-size: 1.75rem;
+    }
+
+    body.is-pocket .wait-unit {
+      font-size: 0.75rem;
+      font-weight: 600;
+    }
+
+    body.is-pocket .wait-card[data-wait-tone="short"] .wait-display {
+      background-color: rgba(16, 185, 129, 0.16);
+      color: #047857;
+    }
+    body.is-pocket.cds--g100 .wait-card[data-wait-tone="short"] .wait-display {
+      color: #6ee7b7;
+    }
+
+    body.is-pocket .wait-card[data-wait-tone="moderate"] .wait-display {
+      background-color: rgba(245, 158, 11, 0.18);
+      color: #b45309;
+    }
+    body.is-pocket.cds--g100 .wait-card[data-wait-tone="moderate"] .wait-display {
+      color: #fcd34d;
+    }
+
+    body.is-pocket .wait-card[data-wait-tone="busy"] .wait-display,
+    body.is-pocket .wait-card[data-wait-tone="down"] .wait-display {
+      background-color: rgba(239, 68, 68, 0.15);
+      color: #b91c1c;
+    }
+    body.is-pocket.cds--g100 .wait-card[data-wait-tone="busy"] .wait-display,
+    body.is-pocket.cds--g100 .wait-card[data-wait-tone="down"] .wait-display {
+      color: #fca5a5;
+    }
+
+    body.is-pocket .meta-grid {
+      display: none;
+    }
+
+    body.is-pocket .alert-box {
+      grid-area: alert;
+      margin-bottom: 0;
+      padding: 0.5rem 0.625rem;
+      border-radius: 8px;
+    }
+
+    body.is-pocket .card-actions {
+      margin-top: 0.5rem;
+      padding-top: 0.5rem;
+    }
+
     .tabs-bar {
       margin-bottom: 1.5rem;
     }
@@ -447,13 +762,45 @@
 <body class="cds--g10">
   <script>
     (function () {
-      const mq = window.matchMedia('(prefers-color-scheme: dark)');
-      const applyTheme = (isDark) => {
+      const THEME_STORAGE_KEY = 'wdw_theme_prefs';
+      const mqDark = window.matchMedia('(prefers-color-scheme: dark)');
+      const mqMobile = window.matchMedia('(max-width: 40rem)');
+
+      function loadThemePrefs() {
+        try {
+          const raw = localStorage.getItem(THEME_STORAGE_KEY);
+          if (raw) {
+            const parsed = JSON.parse(raw);
+            return {
+              desktopTheme: parsed.desktopTheme === 'editorial' ? 'editorial' : 'carbon',
+              mobileMode: parsed.mobileMode === 'desktop' ? 'desktop' : 'auto',
+              colorMode: ['auto', 'light', 'dark'].includes(parsed.colorMode) ? parsed.colorMode : 'auto',
+            };
+          }
+        } catch (_) {}
+        return { desktopTheme: 'carbon', mobileMode: 'auto', colorMode: 'auto' };
+      }
+
+      function applyThemePrefs(prefs) {
+        const isDark =
+          prefs.colorMode === 'dark' || (prefs.colorMode === 'auto' && mqDark.matches);
+        const isPocket = prefs.mobileMode === 'auto' && mqMobile.matches;
+
         document.body.classList.toggle('cds--g100', isDark);
         document.body.classList.toggle('cds--g10', !isDark);
+        document.body.dataset.theme = prefs.desktopTheme;
+        document.body.classList.toggle('is-pocket', isPocket);
+      }
+
+      window.__wdwTheme = {
+        storageKey: THEME_STORAGE_KEY,
+        load: loadThemePrefs,
+        apply: applyThemePrefs,
+        mqDark,
+        mqMobile,
       };
-      applyTheme(mq.matches);
-      mq.addEventListener('change', (e) => applyTheme(e.matches));
+
+      applyThemePrefs(loadThemePrefs());
     })();
   </script>
   <header class="cds--header" role="banner" aria-label="Walt Disney World Wait Time Tracker">
@@ -492,7 +839,7 @@
         </li>
         <li class="cds--tabs__nav-item" role="presentation">
           <button id="tab-btn-notifications" class="cds--tabs__nav-link" type="button" role="tab" aria-selected="false">
-            Notifications
+            Settings
           </button>
         </li>
       </ul>
@@ -678,6 +1025,65 @@
           </div>
         </form>
       </section>
+
+      <section class="cds--tile section-tile" aria-label="Theme settings">
+        <div class="section-header">
+          <div>
+            <h2 class="section-title">Theme &amp; Appearance</h2>
+            <p class="section-subtitle">
+              Switch themes on the fly. Preferences are saved per device in your browser.
+            </p>
+          </div>
+        </div>
+
+        <div class="theme-settings-grid">
+          <div class="cds--form-item">
+            <div class="cds--select">
+              <label for="theme-desktop-select" class="cds--label">Desktop / Tablet Theme</label>
+              <div class="cds--select-input__wrapper">
+                <select id="theme-desktop-select" class="cds--select-input">
+                  <option value="carbon">Classic (Carbon)</option>
+                  <option value="editorial">Park-Hopper Editorial</option>
+                </select>
+                <svg focusable="false" preserveAspectRatio="xMidYMid meet" xmlns="http://www.w3.org/2000/svg" fill="currentColor" width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" class="cds--select__arrow">
+                  <path d="M8 11L3 6 3.7 5.3 8 9.6 12.3 5.3 13 6z"></path>
+                </svg>
+              </div>
+            </div>
+          </div>
+
+          <div class="cds--form-item">
+            <div class="cds--select">
+              <label for="theme-mobile-select" class="cds--label">Mobile (&lt; 640px) Mode</label>
+              <div class="cds--select-input__wrapper">
+                <select id="theme-mobile-select" class="cds--select-input">
+                  <option value="auto">Auto: In-Park Pocket</option>
+                  <option value="desktop">Same as Desktop</option>
+                </select>
+                <svg focusable="false" preserveAspectRatio="xMidYMid meet" xmlns="http://www.w3.org/2000/svg" fill="currentColor" width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" class="cds--select__arrow">
+                  <path d="M8 11L3 6 3.7 5.3 8 9.6 12.3 5.3 13 6z"></path>
+                </svg>
+              </div>
+            </div>
+          </div>
+
+          <div class="cds--form-item">
+            <div class="cds--select">
+              <label for="theme-color-select" class="cds--label">Color Mode</label>
+              <div class="cds--select-input__wrapper">
+                <select id="theme-color-select" class="cds--select-input">
+                  <option value="auto">Auto (System)</option>
+                  <option value="light">Light</option>
+                  <option value="dark">Dark</option>
+                </select>
+                <svg focusable="false" preserveAspectRatio="xMidYMid meet" xmlns="http://www.w3.org/2000/svg" fill="currentColor" width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" class="cds--select__arrow">
+                  <path d="M8 11L3 6 3.7 5.3 8 9.6 12.3 5.3 13 6z"></path>
+                </svg>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
     </div>
   </main>
 
@@ -739,6 +1145,9 @@
       chartDaily: document.getElementById('chart-daily'),
       chartWeekly: document.getElementById('chart-weekly'),
       chartMonthly: document.getElementById('chart-monthly'),
+      themeDesktopSelect: document.getElementById('theme-desktop-select'),
+      themeMobileSelect: document.getElementById('theme-mobile-select'),
+      themeColorSelect: document.getElementById('theme-color-select'),
     };
 
     let activeTab = 'live';
@@ -918,6 +1327,18 @@
         const live = ride.live;
         const card = document.createElement('article');
         card.className = 'cds--tile wait-card';
+        card.dataset.park = ride.parkName || '';
+        const status = live?.status || 'LOADING';
+        const standbyWait = live?.queue?.STANDBY?.waitTime;
+        if (status !== 'OPERATING' || typeof standbyWait !== 'number') {
+          card.dataset.waitTone = 'down';
+        } else if (standbyWait <= 30) {
+          card.dataset.waitTone = 'short';
+        } else if (standbyWait <= 55) {
+          card.dataset.waitTone = 'moderate';
+        } else {
+          card.dataset.waitTone = 'busy';
+        }
 
         const top = document.createElement('div');
 
@@ -935,7 +1356,6 @@
         title.textContent = live?.name || ride.name;
         titleWrap.append(parkLabel, title);
 
-        const status = live?.status || 'LOADING';
         const statusTag = document.createElement('span');
         statusTag.className = `cds--tag ${STATUS_CLASS_MAP[status] || 'cds--tag--cool-gray'}`;
         const statusLabel = document.createElement('span');
@@ -953,7 +1373,6 @@
         const waitUnit = document.createElement('span');
         waitUnit.className = 'wait-unit';
 
-        const standbyWait = live?.queue?.STANDBY?.waitTime;
         if (typeof standbyWait === 'number') {
           waitNumber.textContent = String(standbyWait);
           waitUnit.textContent = 'min';
@@ -1029,10 +1448,10 @@
         alertMeta.className = 'alert-meta';
         if (currentState.settings.notificationsEnabled === false) {
           alertMeta.textContent = ride.alertEnabled
-            ? 'All notifications paused in Notifications tab'
+            ? 'All notifications paused in Settings tab'
             : 'Alert off (all notifications paused)';
         } else if (ride.alertEnabled && !currentState.settings.ntfyTopic) {
-          alertMeta.textContent = 'Set an ntfy topic in Notifications tab to receive alerts.';
+          alertMeta.textContent = 'Set an ntfy topic in Settings tab to receive alerts.';
         } else if (ride.lastAlertedAt) {
           alertMeta.textContent = `Last alerted: ${formatTime(ride.lastAlertedAt)}`;
         } else {
@@ -1572,10 +1991,42 @@
       loadHistory();
     });
 
-    window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
+    function syncThemeControls() {
+      const prefs = window.__wdwTheme.load();
+      el.themeDesktopSelect.value = prefs.desktopTheme;
+      el.themeMobileSelect.value = prefs.mobileMode;
+      el.themeColorSelect.value = prefs.colorMode;
+    }
+
+    function updateThemePrefs() {
+      const prefs = {
+        desktopTheme: el.themeDesktopSelect.value,
+        mobileMode: el.themeMobileSelect.value,
+        colorMode: el.themeColorSelect.value,
+      };
+      try {
+        localStorage.setItem(window.__wdwTheme.storageKey, JSON.stringify(prefs));
+      } catch (_) {}
+      window.__wdwTheme.apply(prefs);
       if (activeTab === 'history' && lastHistoryPayload) {
         renderHistoryCharts(lastHistoryPayload);
       }
+    }
+
+    syncThemeControls();
+    el.themeDesktopSelect.addEventListener('change', updateThemePrefs);
+    el.themeMobileSelect.addEventListener('change', updateThemePrefs);
+    el.themeColorSelect.addEventListener('change', updateThemePrefs);
+
+    window.__wdwTheme.mqDark.addEventListener('change', () => {
+      window.__wdwTheme.apply(window.__wdwTheme.load());
+      if (activeTab === 'history' && lastHistoryPayload) {
+        renderHistoryCharts(lastHistoryPayload);
+      }
+    });
+
+    window.__wdwTheme.mqMobile.addEventListener('change', () => {
+      window.__wdwTheme.apply(window.__wdwTheme.load());
     });
   </script>
 </body>
