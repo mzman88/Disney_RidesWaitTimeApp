@@ -330,6 +330,12 @@ async def fetch_and_record_weather(now_utc: datetime) -> None:
         print(f"[weather] Failed to fetch Open-Meteo weather: {exc}")
 
 
+async def _fetch_park_live(park_id: str) -> list[dict[str, Any]]:
+    resp = await get_http_client().get(f"{API_BASE}/{park_id}/live")
+    resp.raise_for_status()
+    return resp.json().get("liveData", [])
+
+
 async def poll_all_parks() -> None:
     global last_poll_at, last_poll_error, last_history_recorded_at, last_pruned_at, last_weather_recorded_at
 
@@ -343,18 +349,28 @@ async def poll_all_parks() -> None:
             return
 
         try:
-            client = get_http_client()
-            responses = await asyncio.gather(
-                *[client.get(f"{API_BASE}/{park_id}/live") for park_id in unique_parks]
+            results = await asyncio.gather(
+                *[_fetch_park_live(park_id) for park_id in unique_parks],
+                return_exceptions=True,
             )
-            for resp in responses:
-                resp.raise_for_status()
-                payload = resp.json()
-                for item in payload.get("liveData", []):
+
+            succeeded_parks = 0
+            park_errors: list[str] = []
+            for park_id, result in zip(unique_parks, results):
+                if isinstance(result, Exception):
+                    park_name = PARKS.get(park_id, park_id)
+                    park_errors.append(f"{park_name}: {result}")
+                    continue
+                succeeded_parks += 1
+                for item in result:
                     live_data_by_id[item["id"]] = item
 
+            if succeeded_parks == 0:
+                last_poll_error = "; ".join(park_errors) or "All park polls failed"
+                return
+
             last_poll_at = utc_now_iso()
-            last_poll_error = None
+            last_poll_error = "; ".join(park_errors) if park_errors else None
 
             now_utc = datetime.now(timezone.utc)
             async with state_lock:
@@ -582,8 +598,20 @@ async def get_ride_history(
             raise HTTPException(status_code=404, detail="Tracked ride not found")
         live = live_data_by_id.get(ride_id) or {}
 
-    history = await asyncio.to_thread(query_ride_history, HISTORY_DB, ride_id, day=day)
+    history = await asyncio.to_thread(
+        query_ride_history,
+        HISTORY_DB,
+        ride_id,
+        day=day,
+        poll_interval_seconds=POLL_INTERVAL_SECONDS,
+    )
     history["rideName"] = live.get("name") or ride["name"]
     history["parkName"] = PARKS.get(ride["parkId"], "Walt Disney World")
-    history["operatingHours"] = live.get("operatingHours") or []
+    stored_hours = history.pop("storedOperatingHours", None)
+    if stored_hours is not None:
+        history["operatingHours"] = stored_hours
+    elif day == "today":
+        history["operatingHours"] = live.get("operatingHours") or []
+    else:
+        history["operatingHours"] = []
     return history
