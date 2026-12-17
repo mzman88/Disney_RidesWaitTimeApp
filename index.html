@@ -1420,14 +1420,22 @@
         renderEmptyChart(el.chartWeekly, 'weekly', 'No 7-day history recorded yet.');
       } else {
         const mount = createChartMount(el.chartWeekly, 'weekly');
-        const periodOrder = { Morning: 0, Afternoon: 1, Evening: 2 };
-        const weeklyData = [...payload.weeklyAverages]
-          .sort((a, b) => a.date.localeCompare(b.date) || (periodOrder[a.period] ?? 9) - (periodOrder[b.period] ?? 9))
-          .map((item) => ({
-            group: item.period,
-            key: formatChartDate(item.date, 'long'),
-            value: item.avgWait,
-          }));
+        const periods = ['Morning', 'Afternoon', 'Evening'];
+        const lookup = new Map(
+          payload.weeklyAverages.map((item) => [`${item.date}|${item.period}`, item.avgWait])
+        );
+        const dates = [...new Set(payload.weeklyAverages.map((item) => item.date))].sort();
+        const weeklyData = [];
+        for (const date of dates) {
+          const label = formatChartDate(date, 'long');
+          for (const period of periods) {
+            weeklyData.push({
+              group: period,
+              key: label,
+              value: lookup.get(`${date}|${period}`) ?? null,
+            });
+          }
+        }
         chartInstances.weekly = new Charts.GroupedBarChart(mount, {
           data: weeklyData,
           options: {
@@ -1437,6 +1445,7 @@
               bottom: { mapsTo: 'key', scaleType: 'labels' },
               left: { mapsTo: 'value', title: 'Avg Wait (min)' },
             },
+            legend: { order: periods },
           },
         });
       }
