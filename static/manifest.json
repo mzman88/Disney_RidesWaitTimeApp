@@ -1,0 +1,32 @@
+{
+  "name": "WDW Ride Wait Time Tracker",
+  "short_name": "WDW Waits",
+  "description": "Live Walt Disney World ride wait times, history, weather correlation, alerts, and in-line tracking.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#0f62fe",
+  "theme_color": "#0f62fe",
+  "icons": [
+    {
+      "src": "/static/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/static/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "Kiosk Mode",
+      "short_name": "Kiosk",
+      "url": "/?mode=kiosk"
+    }
+  ]
+}
