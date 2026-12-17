@@ -40,6 +40,7 @@ PARKS = {
 
 DEFAULT_STATE: dict[str, Any] = {
     "settings": {
+        "notificationsEnabled": True,
         "ntfyServer": os.getenv("NTFY_SERVER", "https://ntfy.sh"),
         "ntfyTopic": os.getenv("NTFY_TOPIC", ""),
         "cooldownMinutes": int(os.getenv("COOLDOWN_MINUTES", "45")),
@@ -60,6 +61,7 @@ DEFAULT_STATE: dict[str, Any] = {
 
 
 class SettingsUpdate(BaseModel):
+    notificationsEnabled: bool = True
     ntfyServer: str = Field(default="https://ntfy.sh", max_length=200)
     ntfyTopic: str = Field(default="", max_length=120)
     cooldownMinutes: int = Field(default=45, ge=1, le=1440)
@@ -171,6 +173,7 @@ def collect_pending_alerts() -> tuple[
 ]:
     """Evaluate tracked rides against live data under state_lock; return pending alerts and whether state changed."""
     settings = app_state["settings"]
+    notifications_enabled = bool(settings.get("notificationsEnabled", True))
     topic = (settings.get("ntfyTopic") or "").strip()
     server = (settings.get("ntfyServer") or "https://ntfy.sh").strip()
     cooldown_minutes = int(settings.get("cooldownMinutes", 45))
@@ -190,7 +193,12 @@ def collect_pending_alerts() -> tuple[
 
         prev_status = ride.get("lastStatus")
         if isinstance(status, str) and status != prev_status:
-            if prev_status == "DOWN" and status == "OPERATING" and topic:
+            if (
+                notifications_enabled
+                and prev_status == "DOWN"
+                and status == "OPERATING"
+                and topic
+            ):
                 wait_note = (
                     f" (current wait: {int(wait_time)} min)"
                     if isinstance(wait_time, (int, float))
@@ -228,7 +236,7 @@ def collect_pending_alerts() -> tuple[
             continue
 
         # Ride is operating and at or below threshold
-        if ride.get("alertEnabled") and topic:
+        if notifications_enabled and ride.get("alertEnabled") and topic:
             if (not was_below) or cooldown_elapsed(ride.get("lastAlertedAt"), cooldown_minutes):
                 title = f"{ride_name}: {int(wait_time)} min wait"
                 body = (
@@ -446,6 +454,7 @@ async def get_state() -> dict[str, Any]:
 async def update_settings(payload: SettingsUpdate) -> dict[str, Any]:
     async with state_lock:
         app_state["settings"] = {
+            "notificationsEnabled": payload.notificationsEnabled,
             "ntfyServer": payload.ntfyServer.strip() or "https://ntfy.sh",
             "ntfyTopic": payload.ntfyTopic.strip(),
             "cooldownMinutes": payload.cooldownMinutes,
