@@ -1,4 +1,5 @@
 import bisect
+import json
 import sqlite3
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -70,6 +71,23 @@ def init_db(db_path: Path) -> None:
                 ON weather_history (local_date, recorded_at)
             """
         )
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS operating_hours_history (
+                ride_id TEXT NOT NULL,
+                local_date TEXT NOT NULL,
+                hours_json TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                PRIMARY KEY (ride_id, local_date)
+            )
+            """
+        )
+        conn.execute(
+            """
+            CREATE INDEX IF NOT EXISTS idx_operating_hours_date
+                ON operating_hours_history (local_date)
+            """
+        )
         conn.commit()
 
 
@@ -127,10 +145,15 @@ def record_samples(
     local_hour = now_local.hour
 
     rows: list[tuple[Any, ...]] = []
+    hours_rows: list[tuple[str, str, str, str]] = []
     for ride in tracked_rides:
         live = live_data_by_id.get(ride["id"])
         if not live:
             continue
+
+        op_hours = live.get("operatingHours")
+        if isinstance(op_hours, list) and op_hours:
+            hours_rows.append((ride["id"], local_date, json.dumps(op_hours), recorded_at_iso))
 
         status = live.get("status") or "UNKNOWN"
         wait_raw = live.get("queue", {}).get("STANDBY", {}).get("waitTime")
@@ -152,19 +175,31 @@ def record_samples(
             )
         )
 
-    if not rows:
+    if not rows and not hours_rows:
         return
 
     with _connect(db_path) as conn:
-        conn.executemany(
-            """
-            INSERT INTO wait_history (
-                ride_id, park_id, recorded_at, local_date, local_hour,
-                status, wait_minutes, operating_type
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-            """,
-            rows,
-        )
+        if rows:
+            conn.executemany(
+                """
+                INSERT INTO wait_history (
+                    ride_id, park_id, recorded_at, local_date, local_hour,
+                    status, wait_minutes, operating_type
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                rows,
+            )
+        if hours_rows:
+            conn.executemany(
+                """
+                INSERT INTO operating_hours_history (ride_id, local_date, hours_json, updated_at)
+                VALUES (?, ?, ?, ?)
+                ON CONFLICT(ride_id, local_date) DO UPDATE SET
+                    hours_json = excluded.hours_json,
+                    updated_at = excluded.updated_at
+                """,
+                hours_rows,
+            )
         conn.commit()
 
 
@@ -201,17 +236,23 @@ def record_weather(
 
 
 def prune_old_history(db_path: Path, days: int = RETENTION_DAYS) -> int:
-    """Delete wait and weather history rows older than `days` days."""
-    cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
+    """Delete wait, weather, and operating hours history rows older than `days` days."""
+    cutoff_dt = datetime.now(timezone.utc) - timedelta(days=days)
+    cutoff = cutoff_dt.isoformat()
+    cutoff_date = cutoff_dt.astimezone(PARK_TZ).date().isoformat()
     with _connect(db_path) as conn:
         cur = conn.execute("DELETE FROM wait_history WHERE recorded_at < ?", (cutoff,))
         conn.execute("DELETE FROM weather_history WHERE recorded_at < ?", (cutoff,))
+        conn.execute("DELETE FROM operating_hours_history WHERE local_date < ?", (cutoff_date,))
         conn.commit()
         return cur.rowcount
 
 
 def query_ride_history(
-    db_path: Path, ride_id: str, day: str = "today"
+    db_path: Path,
+    ride_id: str,
+    day: str = "today",
+    poll_interval_seconds: int = 60,
 ) -> dict[str, Any]:
     """Return daily open-hours series, 7-day period averages, and 30-day daily averages."""
     now_local = datetime.now(PARK_TZ)
@@ -337,12 +378,32 @@ def query_ride_history(
             for row in weather_rows
         ]
 
-    weather_summary = compute_weather_summary(day_all_rows, weather_series)
+        # Stored operating hours specifically for target_date
+        op_row = conn.execute(
+            """
+            SELECT hours_json FROM operating_hours_history
+            WHERE ride_id = ? AND local_date = ?
+            """,
+            (ride_id, target_date),
+        ).fetchone()
+        stored_operating_hours: list[dict[str, Any]] | None = None
+        if op_row and op_row["hours_json"]:
+            try:
+                parsed_hours = json.loads(op_row["hours_json"])
+                if isinstance(parsed_hours, list):
+                    stored_operating_hours = parsed_hours
+            except json.JSONDecodeError:
+                stored_operating_hours = None
+
+    weather_summary = compute_weather_summary(
+        day_all_rows, weather_series, poll_interval_seconds=poll_interval_seconds
+    )
 
     return {
         "rideId": ride_id,
         "day": day,
         "targetDate": target_date,
+        "storedOperatingHours": stored_operating_hours,
         "dailySeries": daily_series,
         "weeklyAverages": weekly_averages,
         "monthlyAverages": monthly_averages,
@@ -351,8 +412,37 @@ def query_ride_history(
     }
 
 
+def _parse_row_timestamps(day_all_rows: list[Any]) -> list[tuple[Any, float]]:
+    parsed: list[tuple[Any, float]] = []
+    for row in day_all_rows:
+        try:
+            ts = datetime.fromisoformat(row["recorded_at"]).timestamp()
+            parsed.append((row, ts))
+        except (ValueError, TypeError):
+            continue
+    return parsed
+
+
+def _sample_duration_seconds(
+    parsed_rows: list[tuple[Any, float]],
+    idx: int,
+    poll_interval_seconds: int = 60,
+) -> float:
+    """Estimate represented duration (seconds) for sample idx using actual timestamp delta."""
+    max_step = float(max(poll_interval_seconds * 2, 180))
+    default_step = float(max(poll_interval_seconds, 1))
+    if idx + 1 < len(parsed_rows):
+        delta = parsed_rows[idx + 1][1] - parsed_rows[idx][1]
+        if delta > 0:
+            return min(delta, max_step)
+        return 0.0
+    return default_step
+
+
 def compute_weather_summary(
-    day_all_rows: list[Any], weather_series: list[dict[str, Any]]
+    day_all_rows: list[Any],
+    weather_series: list[dict[str, Any]],
+    poll_interval_seconds: int = 60,
 ) -> dict[str, Any]:
     """Correlate open-hours wait/down samples with nearest weather snapshot (±20 min)."""
     temps = [w["tempF"] for w in weather_series if isinstance(w.get("tempF"), (int, float))]
@@ -364,7 +454,7 @@ def compute_weather_summary(
             "avgWaitRain": None,
             "tempMin": round(min(temps), 1) if temps else None,
             "tempMax": round(max(temps), 1) if temps else None,
-            "downDuringRainMinutes": 0,
+            "downDuringRainMinutes": 0.0,
             "rainSamples": rain_samples,
         }
 
@@ -382,25 +472,21 @@ def compute_weather_summary(
             "avgWaitRain": None,
             "tempMin": round(min(temps), 1) if temps else None,
             "tempMax": round(max(temps), 1) if temps else None,
-            "downDuringRainMinutes": 0,
+            "downDuringRainMinutes": 0.0,
             "rainSamples": rain_samples,
         }
 
     ts_keys = [item[0] for item in weather_ts]
+    parsed_rows = _parse_row_timestamps(day_all_rows)
     dry_waits: list[int] = []
     rain_waits: list[int] = []
-    down_during_rain = 0
+    down_during_rain_sec = 0.0
 
-    for row in day_all_rows:
-        try:
-            sample_ts = datetime.fromisoformat(row["recorded_at"]).timestamp()
-        except ValueError:
-            continue
-
-        idx = bisect.bisect_left(ts_keys, sample_ts)
+    for idx, (row, sample_ts) in enumerate(parsed_rows):
+        pos = bisect.bisect_left(ts_keys, sample_ts)
         best_idx = None
         best_diff = 20 * 60 + 1
-        for candidate in (idx - 1, idx):
+        for candidate in (pos - 1, pos):
             if 0 <= candidate < len(ts_keys):
                 diff = abs(ts_keys[candidate] - sample_ts)
                 if diff < best_diff:
@@ -419,13 +505,15 @@ def compute_weather_summary(
             else:
                 dry_waits.append(int(wait))
         elif status == "DOWN" and is_rain:
-            down_during_rain += 1
+            down_during_rain_sec += _sample_duration_seconds(
+                parsed_rows, idx, poll_interval_seconds
+            )
 
     return {
         "avgWaitDry": round(sum(dry_waits) / len(dry_waits), 1) if dry_waits else None,
         "avgWaitRain": round(sum(rain_waits) / len(rain_waits), 1) if rain_waits else None,
         "tempMin": round(min(temps), 1) if temps else None,
         "tempMax": round(max(temps), 1) if temps else None,
-        "downDuringRainMinutes": down_during_rain,
+        "downDuringRainMinutes": round(down_during_rain_sec / 60.0, 1),
         "rainSamples": rain_samples,
     }

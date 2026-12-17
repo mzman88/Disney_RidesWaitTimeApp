@@ -15,13 +15,13 @@
   />
   <link
     rel="stylesheet"
-    href="https://cdn.jsdelivr.net/npm/@carbon/styles/css/styles.min.css"
+    href="https://cdn.jsdelivr.net/npm/@carbon/styles@1.118.0/css/styles.min.css"
   />
   <link
     rel="stylesheet"
-    href="https://cdn.jsdelivr.net/npm/@carbon/charts/dist/styles.min.css"
+    href="https://cdn.jsdelivr.net/npm/@carbon/charts@1.27.27/dist/styles.min.css"
   />
-  <script src="https://cdn.jsdelivr.net/npm/@carbon/charts/dist/umd/bundle.umd.js" defer></script>
+  <script src="https://cdn.jsdelivr.net/npm/@carbon/charts@1.27.27/dist/umd/bundle.umd.js" defer></script>
   <style>
     :root {
       --cds-font-sans: 'IBM Plex Sans', sans-serif;
@@ -1812,7 +1812,13 @@
     }
 
     el.generateTopicBtn.addEventListener('click', () => {
-      const randomHex = Math.random().toString(16).slice(2, 10);
+      const bytes = new Uint8Array(6);
+      if (window.crypto && typeof window.crypto.getRandomValues === 'function') {
+        window.crypto.getRandomValues(bytes);
+      } else {
+        for (let i = 0; i < bytes.length; i++) bytes[i] = Math.floor(Math.random() * 256);
+      }
+      const randomHex = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
       el.ntfyTopic.value = `wdw-trip-${randomHex}`;
       setSettingsFeedback('Generated a new topic — click Save settings to apply.');
     });
