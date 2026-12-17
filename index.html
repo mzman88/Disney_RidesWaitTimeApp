@@ -590,6 +590,12 @@
         </div>
 
         <form id="settings-form">
+          <div class="cds--form-item" style="margin-bottom: 1rem;">
+            <label class="alert-toggle-label">
+              <input id="notifications-enabled" type="checkbox" checked />
+              <span>Enable all trip notifications (uncheck between trips to pause alerts without losing ride settings)</span>
+            </label>
+          </div>
           <div class="settings-grid">
             <div class="cds--form-item cds--text-input-wrapper">
               <label for="ntfy-topic" class="cds--label">ntfy Topic</label>
@@ -659,7 +665,7 @@
 
     const parkRidesCache = new Map();
     let currentState = {
-      settings: { ntfyServer: 'https://ntfy.sh', ntfyTopic: '', cooldownMinutes: 45 },
+      settings: { notificationsEnabled: true, ntfyServer: 'https://ntfy.sh', ntfyTopic: '', cooldownMinutes: 45 },
       trackedRides: [],
       lastPollAt: null,
       lastPollError: null,
@@ -668,6 +674,7 @@
     let secondsLeft = 60;
 
     const el = {
+      notificationsEnabled: document.getElementById('notifications-enabled'),
       ntfyTopic: document.getElementById('ntfy-topic'),
       ntfyServer: document.getElementById('ntfy-server'),
       cooldownMinutes: document.getElementById('cooldown-minutes'),
@@ -752,6 +759,7 @@
     }
 
     function populateSettingsForm(settings) {
+      el.notificationsEnabled.checked = settings.notificationsEnabled !== false;
       el.ntfyTopic.value = settings.ntfyTopic || '';
       el.ntfyServer.value = settings.ntfyServer || 'https://ntfy.sh';
       el.cooldownMinutes.value = String(settings.cooldownMinutes || 45);
@@ -771,6 +779,7 @@
         lastPollAt: state.lastPollAt,
         trackedRides: state.trackedRides,
         ntfyTopic: state.settings?.ntfyTopic || '',
+        notificationsEnabled: state.settings?.notificationsEnabled !== false,
       });
       if (dashboardSignature !== lastDashboardSignature) {
         lastDashboardSignature = dashboardSignature;
@@ -986,8 +995,12 @@
 
         const alertMeta = document.createElement('p');
         alertMeta.className = 'alert-meta';
-        if (ride.alertEnabled && !currentState.settings.ntfyTopic) {
-          alertMeta.textContent = 'Set an ntfy topic above to receive notifications.';
+        if (currentState.settings.notificationsEnabled === false) {
+          alertMeta.textContent = ride.alertEnabled
+            ? 'All notifications paused in Notifications tab'
+            : 'Alert off (all notifications paused)';
+        } else if (ride.alertEnabled && !currentState.settings.ntfyTopic) {
+          alertMeta.textContent = 'Set an ntfy topic in Notifications tab to receive alerts.';
         } else if (ride.lastAlertedAt) {
           alertMeta.textContent = `Last alerted: ${formatTime(ride.lastAlertedAt)}`;
         } else {
@@ -1048,19 +1061,40 @@
       setSettingsFeedback('Generated a new topic — click Save settings to apply.');
     });
 
+    async function saveSettingsPayload() {
+      await apiFetch('/api/settings', {
+        method: 'PUT',
+        body: JSON.stringify({
+          notificationsEnabled: el.notificationsEnabled.checked,
+          ntfyTopic: el.ntfyTopic.value.trim(),
+          ntfyServer: el.ntfyServer.value.trim() || 'https://ntfy.sh',
+          cooldownMinutes: Number(el.cooldownMinutes.value) || 45,
+        }),
+      });
+    }
+
+    el.notificationsEnabled.addEventListener('change', async () => {
+      setSettingsFeedback('Saving…');
+      try {
+        await saveSettingsPayload();
+        await loadState(true);
+        setSettingsFeedback(
+          el.notificationsEnabled.checked
+            ? 'All trip notifications enabled.'
+            : 'All trip notifications paused (ride settings kept).'
+        );
+      } catch (err) {
+        setSettingsFeedback('');
+        showError(err instanceof Error ? err.message : 'Failed to update notifications setting');
+      }
+    });
+
     el.settingsForm.addEventListener('submit', async (e) => {
       e.preventDefault();
       el.saveSettingsBtn.disabled = true;
       setSettingsFeedback('Saving…');
       try {
-        await apiFetch('/api/settings', {
-          method: 'PUT',
-          body: JSON.stringify({
-            ntfyTopic: el.ntfyTopic.value.trim(),
-            ntfyServer: el.ntfyServer.value.trim() || 'https://ntfy.sh',
-            cooldownMinutes: Number(el.cooldownMinutes.value) || 45,
-          }),
-        });
+        await saveSettingsPayload();
         await loadState(true);
         setSettingsFeedback('Settings saved.');
       } catch (err) {
@@ -1075,14 +1109,7 @@
       el.testAlertBtn.disabled = true;
       setSettingsFeedback('Saving & sending test notification…');
       try {
-        await apiFetch('/api/settings', {
-          method: 'PUT',
-          body: JSON.stringify({
-            ntfyTopic: el.ntfyTopic.value.trim(),
-            ntfyServer: el.ntfyServer.value.trim() || 'https://ntfy.sh',
-            cooldownMinutes: Number(el.cooldownMinutes.value) || 45,
-          }),
-        });
+        await saveSettingsPayload();
         await apiFetch('/api/test-alert', { method: 'POST' });
         await loadState(true);
         setSettingsFeedback('Test notification sent! Check your ntfy app.');
