@@ -47,19 +47,51 @@
       box-sizing: border-box;
     }
 
+    .cds--header__name {
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      min-width: 0;
+    }
+
     .header-controls {
       margin-left: auto;
       display: flex;
       align-items: center;
       gap: 1rem;
       padding-right: 1rem;
+      flex-shrink: 0;
     }
 
     .header-countdown {
       font-family: var(--cds-font-mono);
       font-size: 0.75rem;
-      color: #c6c6c6;
+      color: var(--cds-text-secondary, #525252);
       white-space: nowrap;
+    }
+
+    @media (max-width: 40rem) {
+      .app-main {
+        padding: 4.25rem 0.75rem 2rem;
+      }
+
+      .hide-on-mobile {
+        display: none;
+      }
+
+      .cds--header__name {
+        padding-inline: 0.75rem;
+        font-size: 0.875rem;
+      }
+
+      .header-controls {
+        gap: 0.5rem;
+        padding-right: 0.5rem;
+      }
+
+      .header-countdown {
+        font-size: 0.6875rem;
+      }
     }
 
     .section-tile {
@@ -426,7 +458,7 @@
   </script>
   <header class="cds--header" role="banner" aria-label="Walt Disney World Wait Time Tracker">
     <a class="cds--header__name" href="#">
-      <span class="cds--header__name--prefix">WDW</span>&nbsp;Ride Wait Time Tracker
+      <span class="cds--header__name--prefix">WDW</span>&nbsp;<span class="hide-on-mobile">Ride </span>Wait<span class="hide-on-mobile"> Time</span> Tracker
     </a>
     <div class="header-controls">
       <span id="countdown" class="header-countdown">Next check in 60s</span>
