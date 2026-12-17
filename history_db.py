@@ -9,10 +9,20 @@ PARK_TZ = ZoneInfo("America/New_York")
 RETENTION_DAYS = 90
 
 
+def _connect(db_path: Path, row_factory: Any = None) -> sqlite3.Connection:
+    """Open a SQLite connection configured for WAL-friendly concurrency."""
+    conn = sqlite3.connect(db_path)
+    conn.execute("PRAGMA synchronous=NORMAL")
+    if row_factory is not None:
+        conn.row_factory = row_factory
+    return conn
+
+
 def init_db(db_path: Path) -> None:
     """Create the wait_history table and indexes if they do not exist."""
     db_path.parent.mkdir(parents=True, exist_ok=True)
-    with sqlite3.connect(db_path) as conn:
+    with _connect(db_path) as conn:
+        conn.execute("PRAGMA journal_mode=WAL")
         conn.execute(
             """
             CREATE TABLE IF NOT EXISTS wait_history (
@@ -145,7 +155,7 @@ def record_samples(
     if not rows:
         return
 
-    with sqlite3.connect(db_path) as conn:
+    with _connect(db_path) as conn:
         conn.executemany(
             """
             INSERT INTO wait_history (
@@ -170,7 +180,7 @@ def record_weather(
     """Insert a 15-minute weather snapshot into weather_history."""
     now_utc = recorded_at_utc or datetime.now(timezone.utc)
     now_local = now_utc.astimezone(PARK_TZ)
-    with sqlite3.connect(db_path) as conn:
+    with _connect(db_path) as conn:
         conn.execute(
             """
             INSERT INTO weather_history (
@@ -193,7 +203,7 @@ def record_weather(
 def prune_old_history(db_path: Path, days: int = RETENTION_DAYS) -> int:
     """Delete wait and weather history rows older than `days` days."""
     cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
-    with sqlite3.connect(db_path) as conn:
+    with _connect(db_path) as conn:
         cur = conn.execute("DELETE FROM wait_history WHERE recorded_at < ?", (cutoff,))
         conn.execute("DELETE FROM weather_history WHERE recorded_at < ?", (cutoff,))
         conn.commit()
@@ -213,18 +223,14 @@ def query_ride_history(
     week_start = (now_local.date() - timedelta(days=6)).isoformat()
     month_start = (now_local.date() - timedelta(days=29)).isoformat()
 
-    with sqlite3.connect(db_path) as conn:
-        conn.row_factory = sqlite3.Row
-
-        # 1. Single day full open-hours series (only OPERATING samples during open hours)
-        daily_rows = conn.execute(
+    with _connect(db_path, row_factory=sqlite3.Row) as conn:
+        # 1. Single day open-hours samples (both OPERATING and DOWN) for daily chart & weather correlation
+        day_all_rows = conn.execute(
             """
-            SELECT recorded_at, wait_minutes, operating_type
+            SELECT recorded_at, status, wait_minutes, operating_type
             FROM wait_history
             WHERE ride_id = ?
               AND local_date = ?
-              AND status = 'OPERATING'
-              AND wait_minutes IS NOT NULL
               AND operating_type IS NOT NULL
             ORDER BY recorded_at ASC
             """,
@@ -237,7 +243,8 @@ def query_ride_history(
                 "waitMinutes": row["wait_minutes"],
                 "operatingType": row["operating_type"],
             }
-            for row in daily_rows
+            for row in day_all_rows
+            if row["status"] == "OPERATING" and row["wait_minutes"] is not None
         ]
 
         # 2. Last 7 days: Morning (<12), Afternoon (12-16), Evening (>=17)
@@ -299,19 +306,6 @@ def query_ride_history(
             }
             for row in monthly_rows
         ]
-
-        # Also fetch all open-hours samples (including DOWN) for target_date to compute weather correlation
-        day_all_rows = conn.execute(
-            """
-            SELECT recorded_at, status, wait_minutes
-            FROM wait_history
-            WHERE ride_id = ?
-              AND local_date = ?
-              AND operating_type IS NOT NULL
-            ORDER BY recorded_at ASC
-            """,
-            (ride_id, target_date),
-        ).fetchall()
 
         # 4. Weather series for target_date, aligned to this ride's open-hours window
         if day_all_rows:
