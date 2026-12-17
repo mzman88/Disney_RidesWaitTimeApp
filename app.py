@@ -257,7 +257,8 @@ def collect_pending_alerts() -> tuple[list[dict[str, Any]], bool]:
             continue
 
         status = live.get("status")
-        wait_time = live.get("queue", {}).get("STANDBY", {}).get("waitTime")
+        standby_queue = (live.get("queue") or {}).get("STANDBY") or {}
+        wait_time = standby_queue.get("waitTime")
         park_name = PARKS.get(ride["parkId"], "Walt Disney World")
         ride_name = live.get("name") or ride["name"]
 
@@ -728,7 +729,7 @@ async def sse_events(request: Request) -> StreamingResponse:
                 if await request.is_disconnected():
                     break
                 try:
-                    frame = await asyncio.wait_for(queue.get(), timeout=25.0)
+                    frame = await asyncio.wait_for(queue.get(), timeout=12.0)
                     yield frame
                 except asyncio.TimeoutError:
                     yield ": keepalive\n\n"
@@ -873,7 +874,10 @@ async def get_park_pulse(park_id: str) -> dict[str, Any]:
         if item.get("entityType") != "ATTRACTION":
             continue
         status = item.get("status") or "UNKNOWN"
-        wait_raw = item.get("queue", {}).get("STANDBY", {}).get("waitTime")
+        queues = item.get("queue") or {}
+        standby_q = queues.get("STANDBY") or {}
+        single_q = queues.get("SINGLE_RIDER") or {}
+        wait_raw = standby_q.get("waitTime")
         wait_min = int(wait_raw) if isinstance(wait_raw, (int, float)) else None
         if status == "OPERATING":
             operating_count += 1
@@ -892,7 +896,7 @@ async def get_park_pulse(park_id: str) -> dict[str, Any]:
                 "parkName": PARKS[park_id],
                 "status": status,
                 "waitMinutes": wait_min,
-                "singleRiderWait": item.get("queue", {}).get("SINGLE_RIDER", {}).get("waitTime"),
+                "singleRiderWait": single_q.get("waitTime"),
                 "tracked": item.get("id") in tracked_ids,
                 "lastUpdated": item.get("lastUpdated"),
             }
@@ -1153,7 +1157,8 @@ async def start_timer(ride_id: str) -> dict[str, Any]:
         ride_name = live.get("name") or (ride["name"] if ride else "Attraction")
         park_id = (ride["parkId"] if ride else live_park_by_id.get(ride_id)) or ""
         park_name = PARKS.get(park_id, "Walt Disney World")
-        wait_raw = live.get("queue", {}).get("STANDBY", {}).get("waitTime")
+        standby_q = (live.get("queue") or {}).get("STANDBY") or {}
+        wait_raw = standby_q.get("waitTime")
         posted_wait = int(wait_raw) if isinstance(wait_raw, (int, float)) else None
 
     timer = await asyncio.to_thread(

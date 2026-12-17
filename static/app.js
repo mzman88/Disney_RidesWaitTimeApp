@@ -111,7 +111,9 @@
   let parkRidesAbort = null;
   let parkPulseAbort = null;
   let isFetchingState = false;
+  let lastFallbackPollMs = 0;
   let sseConnected = false;
+  let sseReconnectTimer = null;
   let eventSource = null;
   let dailyBandsResizeObserver = null;
   let lastDailyBandsContext = null;
@@ -257,6 +259,10 @@
       el.sseStatus.classList.remove('is-live');
       el.sseStatus.classList.add('is-offline');
       el.sseStatusLabel.textContent = 'Offline';
+    } else {
+      el.sseStatus.classList.add('is-live');
+      el.sseStatus.classList.remove('is-offline');
+      el.sseStatusLabel.textContent = sseConnected ? 'Live' : 'Polling';
     }
   }
 
@@ -266,9 +272,16 @@
       setOfflineMode(true, currentState.lastPollAt);
       return;
     }
-    el.sseStatus.classList.toggle('is-live', connected);
-    el.sseStatus.classList.toggle('is-offline', !connected);
-    el.sseStatusLabel.textContent = connected ? 'Live' : 'Reconnecting';
+    if (connected) {
+      el.sseStatus.classList.add('is-live');
+      el.sseStatus.classList.remove('is-offline');
+      el.sseStatusLabel.textContent = 'Live';
+    } else {
+      // Keep status green/online if REST polling is still working; only Offline banner marks real outages
+      el.sseStatus.classList.add('is-live');
+      el.sseStatus.classList.remove('is-offline');
+      el.sseStatusLabel.textContent = 'Polling';
+    }
   }
 
   function setSettingsFeedback(message) {
@@ -404,8 +417,10 @@
     const remaining = computeSecondsRemaining();
     if (remaining <= 0) {
       el.countdown.textContent = sseConnected ? 'Updating…' : 'Checking…';
-      // Guarded fallback poll ONLY when SSE is down and no request is in-flight
-      if (!sseConnected && !isFetchingState && navigator.onLine) {
+      // Guarded fallback poll ONLY when SSE is down, no request is in-flight, and >= 15s since last attempt
+      const nowMs = Date.now();
+      if (!sseConnected && !isFetchingState && navigator.onLine && nowMs - lastFallbackPollMs >= 15000) {
+        lastFallbackPollMs = nowMs;
         loadState(false);
       }
     } else {
@@ -465,7 +480,7 @@
       loadHistory();
     }
 
-    if (activeTab === 'pulse') {
+    if (activeTab === 'pulse' && (!lastPulsePayload || lastPulsePayload.lastPollAt !== state.lastPollAt)) {
       loadParkPulse(selectedPulsePark);
     }
 
@@ -536,6 +551,11 @@
       setSseStatus(false);
       if (!navigator.onLine) {
         setOfflineMode(true, currentState.lastPollAt);
+      } else if (es.readyState === EventSource.CLOSED && !sseReconnectTimer) {
+        sseReconnectTimer = setTimeout(() => {
+          sseReconnectTimer = null;
+          if (navigator.onLine) connectSSE();
+        }, 5000);
       }
     };
   }
@@ -1354,13 +1374,27 @@
     if (parkPulseAbort) parkPulseAbort.abort();
     const ctrl = new AbortController();
     parkPulseAbort = ctrl;
-    el.pulseAllTitle.textContent = 'Loading park attractions…';
+
+    const switchingPark = !lastPulsePayload || lastPulsePayload.parkId !== parkId;
+    if (switchingPark) {
+      el.pulseAllTitle.textContent = 'Loading park attractions…';
+      el.pulseWalkons.innerHTML = '<p class="status-feedback">Loading…</p>';
+      el.pulseDown.innerHTML = '<p class="status-feedback">Loading…</p>';
+      el.pulseAllList.innerHTML = '<p class="status-feedback">Loading…</p>';
+    }
+
     try {
       const data = await apiFetch(`/api/parks/${parkId}/pulse`, { signal: ctrl.signal });
       if (parkPulseAbort !== ctrl) return;
       renderParkPulse(data);
     } catch (err) {
       if (err && err.message === 'Request cancelled') return;
+      if (switchingPark) {
+        el.pulseAllTitle.textContent = 'Unable to load park attractions';
+        el.pulseWalkons.innerHTML = '<p class="status-feedback">Failed to load.</p>';
+        el.pulseDown.innerHTML = '<p class="status-feedback">Failed to load.</p>';
+        el.pulseAllList.innerHTML = '<p class="status-feedback">Failed to load.</p>';
+      }
       showError(err instanceof Error ? err.message : 'Unable to load Park Pulse');
     }
   }
@@ -2377,6 +2411,15 @@
 
   window.addEventListener('offline', () => {
     setOfflineMode(true, currentState.lastPollAt);
+  });
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && navigator.onLine) {
+      loadState(false);
+      if (!eventSource || eventSource.readyState === EventSource.CLOSED) {
+        connectSSE();
+      }
+    }
   });
 
   // Register PWA Service Worker

@@ -1,5 +1,5 @@
-const CACHE_NAME = 'wdw-wait-tracker-v2.0.1';
-const API_CACHE_NAME = 'wdw-wait-api-v2.0.1';
+const CACHE_NAME = 'wdw-wait-tracker-v2.0.2';
+const API_CACHE_NAME = 'wdw-wait-api-v2.0.2';
 
 const SHELL_ASSETS = [
   '/',

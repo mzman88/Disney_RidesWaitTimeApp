@@ -258,7 +258,8 @@ def record_samples(
             hours_rows.append((rid, local_date, json.dumps(op_hours), recorded_at_iso))
 
         status = live.get("status") or "UNKNOWN"
-        wait_raw = live.get("queue", {}).get("STANDBY", {}).get("waitTime")
+        standby_q = (live.get("queue") or {}).get("STANDBY") or {}
+        wait_raw = standby_q.get("waitTime")
         wait_minutes = int(wait_raw) if isinstance(wait_raw, (int, float)) else None
         operating_type = detect_operating_type(live, now_local)
         if operating_type is None:
@@ -679,7 +680,8 @@ def get_live_ride_insights(
         rid = ride["id"]
         live = live_data_by_id.get(rid) or {}
         status = live.get("status")
-        current_wait = live.get("queue", {}).get("STANDBY", {}).get("waitTime")
+        standby_q = (live.get("queue") or {}).get("STANDBY") or {}
+        current_wait = standby_q.get("waitTime")
         is_operating = status == "OPERATING" and isinstance(current_wait, (int, float))
 
         today_pts = today_by_ride.get(rid, [])
