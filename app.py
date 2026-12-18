@@ -1,15 +1,21 @@
 import asyncio
+import hashlib
+import hmac
+import ipaddress
 import json
 import os
+import secrets
+import time
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlparse
 
 import httpx
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.middleware.gzip import GZipMiddleware
-from fastapi.responses import FileResponse, RedirectResponse, Response, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -51,6 +57,7 @@ WEATHER_INTERVAL_SECONDS = int(os.getenv("WEATHER_INTERVAL_SECONDS", "900"))
 DATA_DIR = Path(os.getenv("DATA_DIR", "/app/data"))
 STATE_FILE = DATA_DIR / "state.json"
 HISTORY_DB = DATA_DIR / "history.db"
+SESSION_SECRET_FILE = DATA_DIR / ".session_secret"
 POLL_INTERVAL_SECONDS = int(os.getenv("POLL_INTERVAL_SECONDS", "60"))
 RECORD_ALL_PARK_RIDES = os.getenv("RECORD_ALL_PARK_RIDES", "false").strip().lower() in (
     "1",
@@ -58,6 +65,18 @@ RECORD_ALL_PARK_RIDES = os.getenv("RECORD_ALL_PARK_RIDES", "false").strip().lowe
     "yes",
     "on",
 )
+APP_PASSWORD = os.getenv("APP_PASSWORD", "").strip()
+COOKIE_SECURE_MODE = os.getenv("COOKIE_SECURE", "auto").strip().lower()
+ALLOW_PRIVATE_NTFY = os.getenv("ALLOW_PRIVATE_NTFY", "false").strip().lower() in (
+    "1",
+    "true",
+    "yes",
+    "on",
+)
+SESSION_COOKIE_NAME = "wdw_session"
+SESSION_MAX_AGE_SECONDS = 30 * 24 * 60 * 60
+LOGIN_RATE_LIMIT_MAX = 5
+LOGIN_RATE_LIMIT_WINDOW_SECONDS = 300
 
 PARKS = {
     "47f90d2c-e191-4239-a466-5892ef59a88b": "EPCOT",
@@ -108,6 +127,10 @@ class RideUpdate(BaseModel):
     thresholdMinutes: int | None = Field(default=None, ge=1, le=300)
 
 
+class LoginPayload(BaseModel):
+    password: str = Field(min_length=1, max_length=200)
+
+
 state_lock = asyncio.Lock()
 poll_lock = asyncio.Lock()
 http_client: httpx.AsyncClient | None = None
@@ -121,6 +144,133 @@ last_weather_recorded_at: datetime | None = None
 last_pruned_at: datetime | None = None
 app_state: dict[str, Any] = {}
 sse_subscribers: set[asyncio.Queue[str]] = set()
+session_secret_key: bytes = b""
+login_failures_by_ip: dict[str, list[float]] = {}
+
+
+def load_or_create_session_secret() -> bytes:
+    env_secret = os.getenv("SESSION_SECRET", "").strip()
+    if env_secret:
+        base_secret = env_secret.encode("utf-8")
+    else:
+        DATA_DIR.mkdir(parents=True, exist_ok=True)
+        if SESSION_SECRET_FILE.exists():
+            raw = SESSION_SECRET_FILE.read_text(encoding="utf-8").strip()
+            if raw:
+                base_secret = raw.encode("utf-8")
+            else:
+                raw = secrets.token_hex(32)
+                SESSION_SECRET_FILE.write_text(raw, encoding="utf-8")
+                base_secret = raw.encode("utf-8")
+        else:
+            raw = secrets.token_hex(32)
+            SESSION_SECRET_FILE.write_text(raw, encoding="utf-8")
+            try:
+                os.chmod(SESSION_SECRET_FILE, 0o600)
+            except OSError:
+                pass
+            base_secret = raw.encode("utf-8")
+    # Bind signing key to current APP_PASSWORD so rotating APP_PASSWORD invalidates old cookies
+    return hashlib.sha256(base_secret + b":" + APP_PASSWORD.encode("utf-8")).digest()
+
+
+def create_session_token() -> str:
+    exp = int(time.time()) + SESSION_MAX_AGE_SECONDS
+    nonce = secrets.token_hex(16)
+    payload = f"{exp}.{nonce}".encode("utf-8")
+    sig = hmac.new(session_secret_key, payload, hashlib.sha256).hexdigest()
+    return f"{exp}.{nonce}.{sig}"
+
+
+def verify_session_token(token: str | None) -> bool:
+    if not APP_PASSWORD:
+        return True
+    if not token or not session_secret_key:
+        return False
+    parts = token.split(".")
+    if len(parts) != 3:
+        return False
+    exp_str, nonce, sig = parts
+    try:
+        exp = int(exp_str)
+    except ValueError:
+        return False
+    if exp < int(time.time()) or len(nonce) < 16:
+        return False
+    expected = hmac.new(
+        session_secret_key, f"{exp_str}.{nonce}".encode("utf-8"), hashlib.sha256
+    ).hexdigest()
+    return hmac.compare_digest(sig, expected)
+
+
+def _extract_cookie_from_scope(scope: dict[str, Any], name: str) -> str | None:
+    for raw_k, raw_v in scope.get("headers") or []:
+        if raw_k.lower() == b"cookie":
+            cookie_str = raw_v.decode("latin-1", errors="ignore")
+            for pair in cookie_str.split(";"):
+                if "=" in pair:
+                    k, v = pair.split("=", 1)
+                    if k.strip() == name:
+                        return v.strip()
+    return None
+
+
+def _get_client_ip(request: Request) -> str:
+    xff = request.headers.get("x-forwarded-for", "").strip()
+    if xff:
+        return xff.split(",")[0].strip()
+    return request.client.host if request.client else "unknown"
+
+
+def _is_https_request(request: Request) -> bool:
+    if COOKIE_SECURE_MODE == "true":
+        return True
+    if COOKIE_SECURE_MODE == "false":
+        return False
+    proto = request.headers.get("x-forwarded-proto", "").split(",")[0].strip().lower()
+    return proto == "https" or request.url.scheme == "https"
+
+
+def _check_login_rate_limit(client_ip: str) -> int | None:
+    """Return retry-after seconds if client_ip is rate-limited, else None."""
+    now = time.monotonic()
+    cutoff = now - LOGIN_RATE_LIMIT_WINDOW_SECONDS
+    recent = [t for t in login_failures_by_ip.get(client_ip, []) if t >= cutoff]
+    if recent:
+        login_failures_by_ip[client_ip] = recent
+    else:
+        login_failures_by_ip.pop(client_ip, None)
+    if len(recent) >= LOGIN_RATE_LIMIT_MAX:
+        retry_after = int(max(1, LOGIN_RATE_LIMIT_WINDOW_SECONDS - (now - recent[0])))
+        return retry_after
+    return None
+
+
+def _record_login_failure(client_ip: str) -> None:
+    now = time.monotonic()
+    cutoff = now - LOGIN_RATE_LIMIT_WINDOW_SECONDS
+    recent = [t for t in login_failures_by_ip.get(client_ip, []) if t >= cutoff]
+    recent.append(now)
+    login_failures_by_ip[client_ip] = recent
+
+
+def validate_ntfy_server(server: str) -> str:
+    clean = (server or "").strip().rstrip("/") or "https://ntfy.sh"
+    parsed = urlparse(clean)
+    if parsed.scheme not in ("http", "https") or not parsed.hostname:
+        raise ValueError("ntfy server must be a valid http:// or https:// URL")
+    host = parsed.hostname.lower()
+    if not ALLOW_PRIVATE_NTFY:
+        if host in ("localhost", "localhost.localdomain"):
+            raise ValueError("Private/local ntfy server URLs are blocked")
+        try:
+            ip = ipaddress.ip_address(host)
+            if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_multicast:
+                raise ValueError("Private/local ntfy server IPs are blocked")
+        except ValueError as exc:
+            if "blocked" in str(exc):
+                raise
+    return clean
 
 
 def load_state() -> dict[str, Any]:
@@ -171,7 +321,7 @@ async def send_ntfy_notification(
     tags: str = "roller_coaster",
     priority: int = 3,
 ) -> None:
-    clean_server = server.strip().rstrip("/") or "https://ntfy.sh"
+    clean_server = validate_ntfy_server(server)
     clean_topic = topic.strip().lstrip("/")
     if not clean_topic:
         raise ValueError("ntfy topic is empty")
@@ -375,6 +525,7 @@ async def build_state_payload() -> dict[str, Any]:
             "settings": dict(app_state["settings"]),
             "trackedRides": rides_with_live,
             "recordAllParkRides": RECORD_ALL_PARK_RIDES,
+            "authEnabled": bool(APP_PASSWORD),
             "lastPollAt": last_poll_at,
             "lastPollError": last_poll_error,
             "pollIntervalSeconds": POLL_INTERVAL_SECONDS,
@@ -511,9 +662,10 @@ async def background_poller() -> None:
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
-    global app_state, http_client, last_pruned_at
+    global app_state, http_client, last_pruned_at, session_secret_key
     app_state = load_state()
     save_state()
+    session_secret_key = load_or_create_session_secret()
     init_db(HISTORY_DB)
     prune_old_history(HISTORY_DB)
     last_pruned_at = datetime.now(timezone.utc)
@@ -532,6 +684,49 @@ async def lifespan(_: FastAPI):
             http_client = None
 
 
+PUBLIC_PATH_EXACT = {"/login", "/api/login", "/api/logout", "/api/auth/status"}
+PUBLIC_PATH_PREFIXES = ("/static/", "/vendor/")
+
+
+class AuthAndSecurityHeadersMiddleware:
+    """Enforce passcode session auth when APP_PASSWORD is set and attach security headers."""
+
+    def __init__(self, app: Any) -> None:
+        self.app = app
+
+    async def __call__(self, scope: dict[str, Any], receive: Any, send: Any) -> None:
+        if scope.get("type") != "http":
+            await self.app(scope, receive, send)
+            return
+
+        path = scope.get("path", "")
+
+        async def send_with_headers(message: dict[str, Any]) -> None:
+            if message.get("type") == "http.response.start":
+                headers = list(message.get("headers") or [])
+                headers.extend(
+                    [
+                        (b"x-content-type-options", b"nosniff"),
+                        (b"x-frame-options", b"DENY"),
+                        (b"referrer-policy", b"same-origin"),
+                    ]
+                )
+                message = {**message, "headers": headers}
+            await send(message)
+
+        if APP_PASSWORD and path not in PUBLIC_PATH_EXACT and not path.startswith(PUBLIC_PATH_PREFIXES):
+            token = _extract_cookie_from_scope(scope, SESSION_COOKIE_NAME)
+            if not verify_session_token(token):
+                if path.startswith("/api/"):
+                    resp = JSONResponse({"detail": "Authentication required"}, status_code=401)
+                else:
+                    resp = RedirectResponse(url="/login", status_code=302)
+                await resp(scope, receive, send_with_headers)
+                return
+
+        await self.app(scope, receive, send_with_headers)
+
+
 class SelectiveGZipMiddleware:
     """Apply GZip compression while bypassing SSE streams so events flush immediately."""
 
@@ -548,9 +743,64 @@ class SelectiveGZipMiddleware:
 
 app = FastAPI(title="WDW Ride Wait Time Tracker", lifespan=lifespan)
 app.add_middleware(SelectiveGZipMiddleware, minimum_size=1000)
+app.add_middleware(AuthAndSecurityHeadersMiddleware)
 
 if STATIC_DIR.exists():
     app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+
+
+@app.get("/login")
+async def serve_login(request: Request) -> Response:
+    if not APP_PASSWORD or verify_session_token(request.cookies.get(SESSION_COOKIE_NAME)):
+        return RedirectResponse(url="/", status_code=302)
+    return FileResponse(STATIC_DIR / "login.html")
+
+
+@app.get("/api/auth/status")
+async def auth_status(request: Request) -> dict[str, bool]:
+    if not APP_PASSWORD:
+        return {"authEnabled": False, "authenticated": True}
+    return {
+        "authEnabled": True,
+        "authenticated": verify_session_token(request.cookies.get(SESSION_COOKIE_NAME)),
+    }
+
+
+@app.post("/api/login")
+async def login(payload: LoginPayload, request: Request, response: Response) -> dict[str, str]:
+    if not APP_PASSWORD:
+        return {"status": "ok"}
+
+    client_ip = _get_client_ip(request)
+    retry_after = _check_login_rate_limit(client_ip)
+    if retry_after is not None:
+        raise HTTPException(
+            status_code=429,
+            detail=f"Too many failed attempts. Try again in {retry_after} seconds.",
+        )
+
+    if not hmac.compare_digest(payload.password, APP_PASSWORD):
+        _record_login_failure(client_ip)
+        raise HTTPException(status_code=401, detail="Invalid passcode.")
+
+    login_failures_by_ip.pop(client_ip, None)
+    token = create_session_token()
+    response.set_cookie(
+        key=SESSION_COOKIE_NAME,
+        value=token,
+        max_age=SESSION_MAX_AGE_SECONDS,
+        httponly=True,
+        samesite="lax",
+        secure=_is_https_request(request),
+        path="/",
+    )
+    return {"status": "ok"}
+
+
+@app.post("/api/logout")
+async def logout(response: Response) -> dict[str, str]:
+    response.delete_cookie(key=SESSION_COOKIE_NAME, path="/")
+    return {"status": "ok"}
 
 
 @app.get("/")
@@ -621,10 +871,15 @@ async def sse_events(request: Request) -> StreamingResponse:
 
 @app.put("/api/settings")
 async def update_settings(payload: SettingsUpdate) -> dict[str, Any]:
+    try:
+        clean_server = validate_ntfy_server(payload.ntfyServer)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
     async with state_lock:
         app_state["settings"] = {
             "notificationsEnabled": payload.notificationsEnabled,
-            "ntfyServer": payload.ntfyServer.strip() or "https://ntfy.sh",
+            "ntfyServer": clean_server,
             "ntfyTopic": payload.ntfyTopic.strip(),
             "cooldownMinutes": payload.cooldownMinutes,
         }

@@ -58,3 +58,16 @@ RECORD_ALL_PARK_RIDES=true DATA_DIR=./data uvicorn app:app --host 0.0.0.0 --port
 | `NTFY_SERVER` | `https://ntfy.sh` | Default ntfy server URL |
 | `NTFY_TOPIC` | *(empty)* | Default ntfy topic |
 | `RECORD_ALL_PARK_RIDES` | `false` | Set `true` to record wait history for every attraction in watched parks |
+| `APP_PASSWORD` | *(empty)* | Set a trip passcode to require login for all pages & APIs (30-day `HttpOnly` session cookie + 5-attempt/5-min rate limit). Leave empty to disable auth. |
+| `COOKIE_SECURE` | `auto` | `auto` (sets `Secure` when behind HTTPS / `X-Forwarded-Proto: https`), `true`, or `false` |
+| `ALLOW_PRIVATE_NTFY` | `false` | Set `true` only if you self-host ntfy on a private LAN IP (blocked by default for SSRF protection) |
+
+---
+
+## Exposing Publicly (Passcode Security)
+
+Before exposing the tracker through a reverse proxy (Nginx Proxy Manager, Traefik, Caddy, or Cloudflare Tunnel):
+
+1. Set **`APP_PASSWORD`** in Portainer's **Environment variables** (or `.env`) to a strong trip passcode and redeploy.
+2. All pages and `/api/*` endpoints (including `/api/events`, `/api/state`, `/api/rides`, `/api/settings`) will require signing in at `/login`, storing a signed 30-day `HttpOnly` session cookie.
+3. Rotating `APP_PASSWORD` automatically invalidates all previously issued session cookies. Failed logins are rate-limited to 5 attempts per 5 minutes per IP, and private/loopback `ntfyServer` URLs are blocked to prevent SSRF.

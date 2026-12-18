@@ -13,6 +13,8 @@ services:
       - NTFY_SERVER=https://ntfy.sh
       # Set to true to record wait history for every attraction in watched parks
       - RECORD_ALL_PARK_RIDES=${RECORD_ALL_PARK_RIDES:-false}
+      # Optional: set a trip passcode to protect the app when exposed publicly
+      - APP_PASSWORD=${APP_PASSWORD:-}
     volumes:
       - wdw_tracker_data:/app/data
 

@@ -54,6 +54,8 @@ const el = {
   themeColorSelect: document.getElementById('theme-color-select'),
   addRideSection: document.getElementById('add-ride-section'),
   toggleAddRideBtn: document.getElementById('toggle-add-ride-btn'),
+  securitySection: document.getElementById('security-section'),
+  logoutBtn: document.getElementById('logout-btn'),
 };
 
 let activeTab = 'live';
@@ -105,6 +107,11 @@ async function apiFetch(url, options = {}) {
       signal: controller.signal,
       ...rest,
     });
+    if (resp.status === 401) {
+      disconnectSSE();
+      window.location.replace('/login');
+      throw new Error('Authentication required');
+    }
     if (!resp.ok) {
       let detail = `HTTP ${resp.status}`;
       try {
@@ -140,6 +147,9 @@ function applyState(state, syncSettingsForm = false) {
   }
   if (syncSettingsForm) {
     populateSettingsForm(state.settings);
+  }
+  if (el.securitySection) {
+    el.securitySection.style.display = state.authEnabled ? '' : 'none';
   }
   const dashboardSignature = JSON.stringify({
     lastPollAt: state.lastPollAt,
@@ -1112,6 +1122,16 @@ el.toggleAddRideBtn.addEventListener('click', () => {
   el.toggleAddRideBtn.setAttribute('aria-expanded', String(isOpen));
   el.toggleAddRideBtn.textContent = isOpen ? 'Hide' : '+ Add';
 });
+
+if (el.logoutBtn) {
+  el.logoutBtn.addEventListener('click', async () => {
+    disconnectSSE();
+    try {
+      await fetch('/api/logout', { method: 'POST' });
+    } catch (_) {}
+    window.location.replace('/login');
+  });
+}
 
 window.__wdwTheme.mqDark.addEventListener('change', () => {
   window.__wdwTheme.apply(window.__wdwTheme.load());

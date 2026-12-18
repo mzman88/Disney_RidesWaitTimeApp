@@ -1,0 +1,195 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Sign In — WDW Ride Wait Time Tracker</title>
+  <link
+    rel="icon"
+    type="image/svg+xml"
+    href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230f62fe'/%3E%3Ccircle cx='20' cy='21' r='10' fill='%23ffffff'/%3E%3Ccircle cx='44' cy='21' r='10' fill='%23ffffff'/%3E%3Ccircle cx='32' cy='39' r='15' fill='%23ffffff'/%3E%3Cpath d='M32 30v9l6 3.5' stroke='%230f62fe' stroke-width='3.5' stroke-linecap='round' stroke-linejoin='round' fill='none'/%3E%3C/svg%3E"
+  />
+  <link
+    rel="stylesheet"
+    href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;600&display=swap"
+  />
+  <link rel="stylesheet" href="/vendor/carbon-styles.min.css" />
+  <style>
+    body {
+      margin: 0;
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 1.5rem;
+      box-sizing: border-box;
+      font-family: 'IBM Plex Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+      background-color: var(--cds-background, #f4f4f4);
+      color: var(--cds-text-primary, #161616);
+    }
+
+    .login-card {
+      width: 100%;
+      max-width: 24rem;
+      padding: 2rem 1.75rem;
+      box-sizing: border-box;
+    }
+
+    .login-brand {
+      display: flex;
+      align-items: center;
+      gap: 0.75rem;
+      margin-bottom: 1.25rem;
+    }
+
+    .login-icon {
+      width: 2.5rem;
+      height: 2.5rem;
+      flex-shrink: 0;
+    }
+
+    .login-title {
+      font-size: 1.25rem;
+      font-weight: 600;
+      margin: 0;
+      line-height: 1.2;
+    }
+
+    .login-subtitle {
+      font-size: 0.8125rem;
+      color: var(--cds-text-secondary, #525252);
+      margin: 0.25rem 0 0;
+    }
+
+    .login-error {
+      display: none;
+      margin: 0 0 1rem;
+      padding: 0.625rem 0.75rem;
+      font-size: 0.8125rem;
+      border-left: 3px solid #da1e28;
+      background-color: rgba(218, 30, 40, 0.12);
+      color: #da1e28;
+    }
+
+    body.cds--g100 .login-error {
+      color: #ff8389;
+    }
+
+    .login-error.is-visible {
+      display: block;
+    }
+
+    .login-submit {
+      width: 100%;
+      max-width: none;
+      margin-top: 1rem;
+      justify-content: center;
+    }
+
+    .login-note {
+      margin: 1rem 0 0;
+      font-size: 0.75rem;
+      color: var(--cds-text-secondary, #525252);
+      text-align: center;
+    }
+  </style>
+</head>
+<body class="cds--g10">
+  <script>
+    (function () {
+      const mqDark = window.matchMedia('(prefers-color-scheme: dark)');
+      let isDark = mqDark.matches;
+      try {
+        const raw = localStorage.getItem('wdw_theme_prefs');
+        if (raw) {
+          const prefs = JSON.parse(raw);
+          if (prefs.colorMode === 'dark' || prefs.desktopTheme === 'grogu' || prefs.desktopTheme === 'epcot-blueprint') {
+            isDark = true;
+          } else if (prefs.colorMode === 'light') {
+            isDark = false;
+          }
+        }
+      } catch (_) {}
+      document.body.classList.toggle('cds--g100', isDark);
+      document.body.classList.toggle('cds--g10', !isDark);
+    })();
+  </script>
+
+  <main class="cds--tile login-card">
+    <div class="login-brand">
+      <svg class="login-icon" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" aria-hidden="true">
+        <rect width="64" height="64" rx="14" fill="#0f62fe" />
+        <circle cx="20" cy="21" r="10" fill="#ffffff" />
+        <circle cx="44" cy="21" r="10" fill="#ffffff" />
+        <circle cx="32" cy="39" r="15" fill="#ffffff" />
+        <path d="M32 30v9l6 3.5" stroke="#0f62fe" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+      </svg>
+      <div>
+        <h1 class="login-title">WDW Wait Tracker</h1>
+        <p class="login-subtitle">Enter the trip passcode to continue</p>
+      </div>
+    </div>
+
+    <p id="login-error" class="login-error" role="alert"></p>
+
+    <form id="login-form">
+      <div class="cds--form-item cds--text-input-wrapper">
+        <label for="passcode-input" class="cds--label">Trip Passcode</label>
+        <input
+          id="passcode-input"
+          type="password"
+          class="cds--text-input"
+          autocomplete="current-password"
+          placeholder="Enter passcode"
+          required
+          autofocus
+        />
+      </div>
+      <button id="login-btn" type="submit" class="cds--btn cds--btn--primary login-submit">
+        Unlock Tracker
+      </button>
+    </form>
+
+    <p class="login-note">Your device will stay signed in for 30 days.</p>
+  </main>
+
+  <script>
+    const form = document.getElementById('login-form');
+    const input = document.getElementById('passcode-input');
+    const btn = document.getElementById('login-btn');
+    const errEl = document.getElementById('login-error');
+
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      errEl.classList.remove('is-visible');
+      btn.disabled = true;
+      btn.textContent = 'Checking…';
+      try {
+        const resp = await fetch('/api/login', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ password: input.value }),
+        });
+        if (resp.ok) {
+          window.location.replace('/');
+          return;
+        }
+        let detail = 'Invalid passcode.';
+        try {
+          const data = await resp.json();
+          if (data.detail) detail = data.detail;
+        } catch (_) {}
+        errEl.textContent = detail;
+        errEl.classList.add('is-visible');
+        input.select();
+      } catch (_) {
+        errEl.textContent = 'Unable to reach server. Please try again.';
+        errEl.classList.add('is-visible');
+      } finally {
+        btn.disabled = false;
+        btn.textContent = 'Unlock Tracker';
+      }
+    });
+  </script>
+</body>
+</html>
