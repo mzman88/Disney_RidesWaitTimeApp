@@ -1,6 +1,8 @@
 import asyncio
+import csv
 import hashlib
 import hmac
+import io
 import ipaddress
 import json
 import os
@@ -20,9 +22,12 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from history_db import (
+    PARK_TZ,
     any_ride_open,
+    create_backup_zip_bytes,
     init_db,
     prune_old_history,
+    query_export_rows,
     query_ride_history,
     record_samples,
     record_weather,
@@ -735,7 +740,7 @@ class SelectiveGZipMiddleware:
         self.gzip_app = GZipMiddleware(app, minimum_size=minimum_size)
 
     async def __call__(self, scope: dict[str, Any], receive: Any, send: Any) -> None:
-        if scope.get("type") == "http" and scope.get("path") == "/api/events":
+        if scope.get("type") == "http" and scope.get("path") in ("/api/events", "/api/backup"):
             await self.app(scope, receive, send)
             return
         await self.gzip_app(scope, receive, send)
@@ -1033,3 +1038,81 @@ async def get_ride_history(
     else:
         history["operatingHours"] = []
     return history
+
+
+@app.get("/api/export")
+async def export_history(
+    format: str = Query(default="csv", pattern="^(csv|json)$"),
+    scope: str = Query(default="ride", pattern="^(ride|all)$"),
+    ride_id: str | None = None,
+) -> Response:
+    if scope == "ride" and not ride_id:
+        raise HTTPException(status_code=400, detail="ride_id is required when scope=ride")
+
+    async with state_lock:
+        ride_name_map = {r["id"]: r["name"] for r in app_state["trackedRides"]}
+        for rid, item in live_data_by_id.items():
+            if item.get("name"):
+                ride_name_map[rid] = item["name"]
+
+    rows = await asyncio.to_thread(
+        query_export_rows,
+        HISTORY_DB,
+        ride_id if scope == "ride" else None,
+        ride_name_map,
+        PARKS,
+    )
+
+    stamp = datetime.now(PARK_TZ).strftime("%Y%m%d")
+    slug = "all-rides"
+    if scope == "ride" and ride_id:
+        raw_name = ride_name_map.get(ride_id, ride_id)
+        slug = "".join(c.lower() if c.isalnum() else "-" for c in raw_name).strip("-")[:40] or "ride"
+
+    if format == "json":
+        body = json.dumps({"exportedAt": utc_now_iso(), "count": len(rows), "rows": rows}, indent=2)
+        return Response(
+            content=body,
+            media_type="application/json",
+            headers={"Content-Disposition": f'attachment; filename="wdw-history-{slug}-{stamp}.json"'},
+        )
+
+    fieldnames = [
+        "recorded_at",
+        "local_date",
+        "local_hour",
+        "park_name",
+        "ride_name",
+        "status",
+        "wait_minutes",
+        "operating_type",
+        "temp_f",
+        "precip_in",
+        "weather_condition",
+        "is_rain",
+        "ride_id",
+        "park_id",
+    ]
+    buf = io.StringIO()
+    writer = csv.DictWriter(buf, fieldnames=fieldnames)
+    writer.writeheader()
+    writer.writerows(rows)
+
+    return Response(
+        content=buf.getvalue(),
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="wdw-history-{slug}-{stamp}.csv"'},
+    )
+
+
+@app.get("/api/backup")
+async def download_backup() -> Response:
+    async with state_lock:
+        await save_state_async()
+    zip_bytes = await asyncio.to_thread(create_backup_zip_bytes, HISTORY_DB, STATE_FILE)
+    stamp = datetime.now(PARK_TZ).strftime("%Y%m%d-%H%M")
+    return Response(
+        content=zip_bytes,
+        media_type="application/zip",
+        headers={"Content-Disposition": f'attachment; filename="wdw-tracker-backup-{stamp}.zip"'},
+    )

@@ -191,6 +191,20 @@
             </button>
           </div>
         </div>
+        <div class="history-export-row">
+          <button id="export-ride-csv-btn" type="button" class="cds--btn cds--btn--tertiary cds--btn--sm">
+            Export Ride CSV
+          </button>
+          <button id="export-ride-json-btn" type="button" class="cds--btn cds--btn--tertiary cds--btn--sm">
+            Export Ride JSON
+          </button>
+          <button id="export-all-csv-btn" type="button" class="cds--btn cds--btn--secondary cds--btn--sm">
+            All Trip CSV
+          </button>
+          <button id="export-all-json-btn" type="button" class="cds--btn cds--btn--secondary cds--btn--sm">
+            All Trip JSON
+          </button>
+        </div>
         <div id="operating-windows" class="operating-windows"></div>
       </section>
 
@@ -378,6 +392,28 @@
         </div>
       </section>
 
+      <section class="cds--tile section-tile" aria-label="Data and backup">
+        <div class="section-header">
+          <div>
+            <h2 class="section-title">Data &amp; Backup</h2>
+            <p class="section-subtitle">
+              Download a full SQLite + state backup (.zip) or export all wait &amp; weather history.
+            </p>
+          </div>
+        </div>
+        <div class="backup-actions-row">
+          <a href="/api/backup" class="cds--btn cds--btn--primary cds--btn--sm" download>
+            Download Backup (.zip)
+          </a>
+          <a href="/api/export?format=csv&amp;scope=all" class="cds--btn cds--btn--tertiary cds--btn--sm" download>
+            Export All (CSV)
+          </a>
+          <a href="/api/export?format=json&amp;scope=all" class="cds--btn cds--btn--tertiary cds--btn--sm" download>
+            Export All (JSON)
+          </a>
+        </div>
+      </section>
+
       <section id="security-section" class="cds--tile section-tile" aria-label="Session security" style="display: none;">
         <div class="section-header">
           <div>
@@ -401,6 +437,8 @@
     &nbsp;·&nbsp;
     <a href="/?mode=kiosk">Kiosk Mode</a>
   </footer>
+
+  <div id="toast-container" class="toast-container" aria-live="polite"></div>
 
 </body>
 </html>

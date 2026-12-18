@@ -352,3 +352,55 @@ body[data-theme]:not([data-theme="carbon"]) .qr-uri-text {
 body[data-theme]:not([data-theme="carbon"]) .kiosk-clock {
   color: var(--ed-text);
 }
+
+/* Theme-Matched Carbon Charts Overrides */
+body[data-theme="editorial"] { --ed-chart-grid: rgba(120, 113, 108, 0.22); }
+body[data-theme="editorial"].cds--g100 { --ed-chart-grid: rgba(168, 162, 158, 0.22); }
+body[data-theme="swift"] { --ed-chart-grid: rgba(192, 38, 211, 0.18); }
+body[data-theme="swift"].cds--g100 { --ed-chart-grid: rgba(216, 180, 254, 0.22); }
+body[data-theme="grogu"] { --ed-chart-grid: rgba(123, 174, 127, 0.22); }
+body[data-theme="kawaii"] { --ed-chart-grid: rgba(244, 114, 182, 0.20); }
+body[data-theme="kawaii"].cds--g100 { --ed-chart-grid: rgba(249, 168, 212, 0.22); }
+body[data-theme="epcot-blueprint"] { --ed-chart-grid: rgba(147, 197, 253, 0.25); }
+body[data-theme="epcot-monorail"] { --ed-chart-grid: rgba(100, 116, 139, 0.22); }
+body[data-theme="epcot-monorail"].cds--g100 { --ed-chart-grid: rgba(148, 163, 184, 0.22); }
+
+body[data-theme]:not([data-theme="carbon"]) .cds--cc--chart-wrapper,
+body[data-theme]:not([data-theme="carbon"]) .cds--cc--chart-holder,
+body[data-theme]:not([data-theme="carbon"]) .cds--cc--grid rect.chart-grid-backdrop {
+  background-color: transparent !important;
+  fill: transparent !important;
+}
+
+body[data-theme]:not([data-theme="carbon"]) .cds--cc--axes text,
+body[data-theme]:not([data-theme="carbon"]) .cds--cc--legend text,
+body[data-theme]:not([data-theme="carbon"]) .cds--cc--legend p,
+body[data-theme]:not([data-theme="carbon"]) .cds--cc--title p {
+  fill: var(--ed-text) !important;
+  color: var(--ed-text) !important;
+  font-family: inherit !important;
+}
+
+body[data-theme]:not([data-theme="carbon"]) .cds--cc--axes .axis-title {
+  fill: var(--ed-muted) !important;
+}
+
+body[data-theme]:not([data-theme="carbon"]) .cds--cc--grid .x.grid line,
+body[data-theme]:not([data-theme="carbon"]) .cds--cc--grid .y.grid line,
+body[data-theme]:not([data-theme="carbon"]) .cds--cc--axes path.domain,
+body[data-theme]:not([data-theme="carbon"]) .cds--cc--axes line {
+  stroke: var(--ed-chart-grid, rgba(148, 163, 184, 0.25)) !important;
+}
+
+body[data-theme]:not([data-theme="carbon"]) .cds--cc--tooltip {
+  background-color: var(--ed-surface-2) !important;
+  color: var(--ed-text) !important;
+  border: 1px solid var(--ed-border) !important;
+  border-radius: 8px !important;
+}
+
+body[data-theme]:not([data-theme="carbon"]) .cds--cc--tooltip .datapoint-tooltip p,
+body[data-theme]:not([data-theme="carbon"]) .cds--cc--tooltip .label,
+body[data-theme]:not([data-theme="carbon"]) .cds--cc--tooltip .value {
+  color: var(--ed-text) !important;
+}

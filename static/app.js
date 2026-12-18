@@ -5,6 +5,72 @@ const STATUS_CLASS_MAP = {
   REFURBISHMENT: 'cds--tag--purple',
 };
 
+const THEME_CHART_PALETTES = {
+  carbon: {
+    'Early Entry': '#8a3ffc',
+    Operating: '#0f62fe',
+    'Extended Evening': '#009d9a',
+    temp: '#ff832b',
+    rain: '#4589ff',
+    weekly: ['#4589ff', '#0f62fe', '#8a3ffc'],
+    monthly: '#0f62fe',
+  },
+  editorial: {
+    'Early Entry': '#7c3aed',
+    Operating: '#1d4ed8',
+    'Extended Evening': '#047857',
+    temp: '#d97706',
+    rain: '#3b82f6',
+    weekly: ['#60a5fa', '#1d4ed8', '#7c3aed'],
+    monthly: '#1d4ed8',
+  },
+  swift: {
+    'Early Entry': '#a855f7',
+    Operating: '#c026d3',
+    'Extended Evening': '#ec4899',
+    temp: '#f59e0b',
+    rain: '#818cf8',
+    weekly: ['#f472b6', '#c026d3', '#8b5cf6'],
+    monthly: '#c026d3',
+  },
+  grogu: {
+    'Early Entry': '#d6c3a5',
+    Operating: '#7bae7f',
+    'Extended Evening': '#4ade80',
+    temp: '#f59e0b',
+    rain: '#60a5fa',
+    weekly: ['#86efac', '#7bae7f', '#d6c3a5'],
+    monthly: '#7bae7f',
+  },
+  kawaii: {
+    'Early Entry': '#a78bfa',
+    Operating: '#f472b6',
+    'Extended Evening': '#38bdf8',
+    temp: '#fb923c',
+    rain: '#60a5fa',
+    weekly: ['#93c5fd', '#f472b6', '#c084fc'],
+    monthly: '#f472b6',
+  },
+  'epcot-blueprint': {
+    'Early Entry': '#67e8f9',
+    Operating: '#facc15',
+    'Extended Evening': '#93c5fd',
+    temp: '#fb923c',
+    rain: '#38bdf8',
+    weekly: ['#93c5fd', '#facc15', '#67e8f9'],
+    monthly: '#facc15',
+  },
+  'epcot-monorail': {
+    'Early Entry': '#6366f1',
+    Operating: '#e11d48',
+    'Extended Evening': '#0ea5e9',
+    temp: '#f97316',
+    rain: '#38bdf8',
+    weekly: ['#fb7185', '#e11d48', '#6366f1'],
+    monthly: '#e11d48',
+  },
+};
+
 const parkRidesCache = new Map();
 let currentState = {
   settings: { notificationsEnabled: true, ntfyServer: 'https://ntfy.sh', ntfyTopic: '', cooldownMinutes: 45 },
@@ -59,6 +125,11 @@ const el = {
   kioskClock: document.getElementById('kiosk-clock'),
   qrCodeFrame: document.getElementById('qr-code-frame'),
   qrUriText: document.getElementById('qr-uri-text'),
+  exportRideCsvBtn: document.getElementById('export-ride-csv-btn'),
+  exportRideJsonBtn: document.getElementById('export-ride-json-btn'),
+  exportAllCsvBtn: document.getElementById('export-all-csv-btn'),
+  exportAllJsonBtn: document.getElementById('export-all-json-btn'),
+  toastContainer: document.getElementById('toast-container'),
 };
 
 let activeTab = 'live';
@@ -77,6 +148,44 @@ const chartInstances = { daily: null, weekly: null, monthly: null };
 
 function getCarbonTheme() {
   return document.body.classList.contains('cds--g100') ? 'g100' : 'g10';
+}
+
+function getThemePalette() {
+  const key = document.body.dataset.theme || 'carbon';
+  return THEME_CHART_PALETTES[key] || THEME_CHART_PALETTES.carbon;
+}
+
+function showToast(message, options = {}) {
+  if (!el.toastContainer) return;
+  const { actionLabel, onAction, durationMs = 5000 } = options;
+  const toast = document.createElement('div');
+  toast.className = 'toast-item';
+
+  const text = document.createElement('span');
+  text.textContent = message;
+  toast.appendChild(text);
+
+  let dismissed = false;
+  const dismiss = () => {
+    if (dismissed) return;
+    dismissed = true;
+    toast.remove();
+  };
+
+  if (actionLabel && typeof onAction === 'function') {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'toast-undo-btn';
+    btn.textContent = actionLabel;
+    btn.addEventListener('click', () => {
+      dismiss();
+      onAction();
+    });
+    toast.appendChild(btn);
+  }
+
+  el.toastContainer.appendChild(toast);
+  setTimeout(dismiss, durationMs);
 }
 
 function formatTime(isoString) {
@@ -466,24 +575,9 @@ function createRideCard(ride) {
   const actions = document.createElement('div');
   actions.className = 'card-actions';
 
-  const removeBtn = document.createElement('button');
-  removeBtn.type = 'button';
-  removeBtn.className = 'cds--btn cds--btn--danger-ghost cds--btn--sm';
-  removeBtn.textContent = 'Remove';
-  removeBtn.addEventListener('click', async () => {
-    try {
-      const state = await apiFetch(`/api/rides/${ride.id}`, { method: 'DELETE' });
-      applyState(state, false);
-    } catch (err) {
-      showError(err instanceof Error ? err.message : 'Failed to remove ride');
-    }
-  });
-
-  actions.appendChild(removeBtn);
-  card.append(top, actions);
-
-  return {
+  const entry = {
     card,
+    rideSnapshot: ride,
     refs: {
       parkLabel,
       title,
@@ -500,9 +594,50 @@ function createRideCard(ride) {
       alertMeta,
     },
   };
+
+  const removeBtn = document.createElement('button');
+  removeBtn.type = 'button';
+  removeBtn.className = 'cds--btn cds--btn--danger-ghost cds--btn--sm';
+  removeBtn.textContent = 'Remove';
+  removeBtn.addEventListener('click', async () => {
+    const removed = { ...entry.rideSnapshot };
+    try {
+      const state = await apiFetch(`/api/rides/${ride.id}`, { method: 'DELETE' });
+      applyState(state, false);
+      showToast(`Removed ${removed.name}`, {
+        actionLabel: 'Undo',
+        durationMs: 5500,
+        onAction: async () => {
+          try {
+            const restored = await apiFetch('/api/rides', {
+              method: 'POST',
+              body: JSON.stringify({
+                id: removed.id,
+                name: removed.name,
+                parkId: removed.parkId,
+                alertEnabled: Boolean(removed.alertEnabled),
+                thresholdMinutes: Number(removed.thresholdMinutes) || 45,
+              }),
+            });
+            applyState(restored, false);
+          } catch (undoErr) {
+            showError(undoErr instanceof Error ? undoErr.message : 'Unable to restore ride');
+          }
+        },
+      });
+    } catch (err) {
+      showError(err instanceof Error ? err.message : 'Failed to remove ride');
+    }
+  });
+
+  actions.appendChild(removeBtn);
+  card.append(top, actions);
+
+  return entry;
 }
 
 function patchRideCard(entry, ride) {
+  entry.rideSnapshot = ride;
   const { card, refs } = entry;
   const live = ride.live;
   card.dataset.park = ride.parkName || '';
@@ -927,6 +1062,7 @@ function renderWeatherSummary(summary) {
 function renderHistoryCharts(payload) {
   lastHistoryPayload = payload;
   const theme = getCarbonTheme();
+  const palette = getThemePalette();
   const dayLabel = payload.day === 'yesterday' ? 'Yesterday' : 'Today';
   el.dailyChartTitle.textContent = `${payload.rideName} — ${dayLabel} (${payload.targetDate})`;
   renderOperatingWindows(payload.operatingHours);
@@ -1003,11 +1139,11 @@ function renderHistoryCharts(payload) {
           comboChartTypes: comboTypes,
           color: {
             scale: {
-              'Early Entry': '#8a3ffc',
-              Operating: '#0f62fe',
-              'Extended Evening': '#009d9a',
-              'Temperature (°F)': '#ff832b',
-              'Rain / Storm': '#4589ff',
+              'Early Entry': palette['Early Entry'],
+              Operating: palette.Operating,
+              'Extended Evening': palette['Extended Evening'],
+              'Temperature (°F)': palette.temp,
+              'Rain / Storm': palette.rain,
             },
           },
           curve: 'curveMonotoneX',
@@ -1026,9 +1162,9 @@ function renderHistoryCharts(payload) {
           },
           color: {
             scale: {
-              'Early Entry': '#8a3ffc',
-              Operating: '#0f62fe',
-              'Extended Evening': '#009d9a',
+              'Early Entry': palette['Early Entry'],
+              Operating: palette.Operating,
+              'Extended Evening': palette['Extended Evening'],
             },
           },
           curve: 'curveMonotoneX',
@@ -1068,6 +1204,13 @@ function renderHistoryCharts(payload) {
           bottom: { mapsTo: 'key', scaleType: 'labels' },
           left: { mapsTo: 'value', title: 'Avg Wait (min)' },
         },
+        color: {
+          scale: {
+            Morning: palette.weekly[0],
+            Afternoon: palette.weekly[1],
+            Evening: palette.weekly[2],
+          },
+        },
         legend: { order: periods },
       },
     });
@@ -1094,6 +1237,7 @@ function renderHistoryCharts(payload) {
           bottom: { mapsTo: 'key', scaleType: 'labels' },
           left: { mapsTo: 'value', title: 'Avg Wait (min)' },
         },
+        color: { scale: { 'Daily Average': palette.monthly } },
         legend: { enabled: false },
       },
     });
@@ -1135,6 +1279,30 @@ el.dayYesterdayBtn.addEventListener('click', () => {
   el.dayTodayBtn.className = 'cds--btn cds--btn--secondary cds--btn--sm';
   loadHistory();
 });
+
+function triggerDownload(url) {
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = '';
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+}
+
+el.exportRideCsvBtn.addEventListener('click', () => {
+  const rid = el.historyRideSelect.value;
+  if (!rid) return;
+  triggerDownload(`/api/export?format=csv&scope=ride&ride_id=${encodeURIComponent(rid)}`);
+});
+
+el.exportRideJsonBtn.addEventListener('click', () => {
+  const rid = el.historyRideSelect.value;
+  if (!rid) return;
+  triggerDownload(`/api/export?format=json&scope=ride&ride_id=${encodeURIComponent(rid)}`);
+});
+
+el.exportAllCsvBtn.addEventListener('click', () => triggerDownload('/api/export?format=csv&scope=all'));
+el.exportAllJsonBtn.addEventListener('click', () => triggerDownload('/api/export?format=json&scope=all'));
 
 function syncThemeControls() {
   const prefs = window.__wdwTheme.load();

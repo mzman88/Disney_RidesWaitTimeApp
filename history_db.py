@@ -1,6 +1,9 @@
 import bisect
+import io
 import json
 import sqlite3
+import tempfile
+import zipfile
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
@@ -12,7 +15,8 @@ RETENTION_DAYS = 90
 
 def _connect(db_path: Path, row_factory: Any = None) -> sqlite3.Connection:
     """Open a SQLite connection configured for WAL-friendly concurrency."""
-    conn = sqlite3.connect(db_path)
+    conn = sqlite3.connect(db_path, timeout=5.0)
+    conn.execute("PRAGMA busy_timeout=5000")
     conn.execute("PRAGMA synchronous=NORMAL")
     if row_factory is not None:
         conn.row_factory = row_factory
@@ -49,6 +53,12 @@ def init_db(db_path: Path) -> None:
             """
             CREATE INDEX IF NOT EXISTS idx_wait_history_recorded_at
                 ON wait_history (recorded_at)
+            """
+        )
+        conn.execute(
+            """
+            CREATE INDEX IF NOT EXISTS idx_wait_history_covering
+                ON wait_history (ride_id, local_date, status, operating_type, wait_minutes)
             """
         )
         conn.execute(
@@ -544,3 +554,114 @@ def compute_weather_summary(
         "downDuringRainMinutes": round(down_during_rain_sec / 60.0, 1),
         "rainSamples": rain_samples,
     }
+
+
+def query_export_rows(
+    db_path: Path,
+    ride_id: str | None = None,
+    ride_name_map: dict[str, str] | None = None,
+    park_name_map: dict[str, str] | None = None,
+) -> list[dict[str, Any]]:
+    """Export wait history joined with nearest weather snapshot (±20 min)."""
+    ride_names = ride_name_map or {}
+    park_names = park_name_map or {}
+
+    with _connect(db_path, row_factory=sqlite3.Row) as conn:
+        if ride_id:
+            wait_rows = conn.execute(
+                """
+                SELECT ride_id, park_id, recorded_at, local_date, local_hour,
+                       status, wait_minutes, operating_type
+                FROM wait_history
+                WHERE ride_id = ?
+                ORDER BY recorded_at ASC
+                """,
+                (ride_id,),
+            ).fetchall()
+        else:
+            wait_rows = conn.execute(
+                """
+                SELECT ride_id, park_id, recorded_at, local_date, local_hour,
+                       status, wait_minutes, operating_type
+                FROM wait_history
+                ORDER BY recorded_at ASC
+                """
+            ).fetchall()
+
+        weather_rows = conn.execute(
+            """
+            SELECT recorded_at, temp_f, precip_in, condition, is_rain
+            FROM weather_history
+            ORDER BY recorded_at ASC
+            """
+        ).fetchall()
+
+    weather_parsed: list[tuple[float, Any]] = []
+    for w in weather_rows:
+        try:
+            weather_parsed.append((datetime.fromisoformat(w["recorded_at"]).timestamp(), w))
+        except (ValueError, TypeError):
+            continue
+    weather_keys = [item[0] for item in weather_parsed]
+
+    exported: list[dict[str, Any]] = []
+    for row in wait_rows:
+        matched_w = None
+        if weather_keys:
+            try:
+                ts = datetime.fromisoformat(row["recorded_at"]).timestamp()
+                pos = bisect.bisect_left(weather_keys, ts)
+                best_diff = 20 * 60 + 1
+                for cand in (pos - 1, pos):
+                    if 0 <= cand < len(weather_keys):
+                        diff = abs(weather_keys[cand] - ts)
+                        if diff < best_diff:
+                            best_diff = diff
+                            matched_w = weather_parsed[cand][1]
+            except (ValueError, TypeError):
+                matched_w = None
+
+        rid = row["ride_id"]
+        pid = row["park_id"]
+        exported.append(
+            {
+                "recorded_at": row["recorded_at"],
+                "local_date": row["local_date"],
+                "local_hour": row["local_hour"],
+                "park_id": pid,
+                "park_name": park_names.get(pid, pid),
+                "ride_id": rid,
+                "ride_name": ride_names.get(rid, rid),
+                "status": row["status"],
+                "wait_minutes": row["wait_minutes"],
+                "operating_type": row["operating_type"],
+                "temp_f": matched_w["temp_f"] if matched_w else None,
+                "precip_in": matched_w["precip_in"] if matched_w else None,
+                "weather_condition": matched_w["condition"] if matched_w else None,
+                "is_rain": bool(matched_w["is_rain"]) if matched_w else None,
+            }
+        )
+    return exported
+
+
+def create_backup_zip_bytes(db_path: Path, state_file: Path) -> bytes:
+    """Create a WAL-consistent hot backup of history.db plus state.json as an in-memory ZIP."""
+    buf = io.BytesIO()
+    with tempfile.TemporaryDirectory() as tmp_dir:
+        backup_db_path = Path(tmp_dir) / "history.db"
+        if db_path.exists():
+            src = _connect(db_path)
+            dst = sqlite3.connect(backup_db_path)
+            try:
+                src.backup(dst)
+            finally:
+                dst.close()
+                src.close()
+
+        with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+            if backup_db_path.exists():
+                zf.write(backup_db_path, arcname="history.db")
+            if state_file.exists():
+                zf.write(state_file, arcname="state.json")
+
+    return buf.getvalue()
