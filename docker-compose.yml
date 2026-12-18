@@ -22,6 +22,11 @@ services:
     labels:
       - "traefik.enable=true"
       - "traefik.docker.network=revproxydocker_default"
+      - "traefik.http.middlewares.wdw-https-redirect.redirectscheme.scheme=https"
+      - "traefik.http.middlewares.wdw-https-redirect.redirectscheme.permanent=true"
+      - "traefik.http.routers.wdw-wait-tracker-http.entrypoints=web"
+      - 'traefik.http.routers.wdw-wait-tracker-http.rule=Host(`${TRAEFIK_HOST:-wdw.mattzuehlke.com}`)'
+      - "traefik.http.routers.wdw-wait-tracker-http.middlewares=wdw-https-redirect@docker"
       - "traefik.http.routers.wdw-wait-tracker.entrypoints=websecure"
       - 'traefik.http.routers.wdw-wait-tracker.rule=Host(`${TRAEFIK_HOST:-wdw.mattzuehlke.com}`)'
       - "traefik.http.routers.wdw-wait-tracker.tls=true"
