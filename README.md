@@ -16,7 +16,7 @@ Open `http://localhost:8765` (or whatever port you set via `APP_PORT`).
 
 By default, wait-time history is only recorded to SQLite for rides currently in your **Tracked Rides** list.
 
-Because the poller already fetches the entire `/live` payload for every watched park, you can enable **whole-park background recording** so every attraction in your watched parks is logged automatically. When you add a new ride mid-trip, its daily, 7-day, and 30-day charts are immediately populated instead of starting blank.
+Because the poller uses the park `/live` endpoints, you can enable **whole-park background recording** so every attraction across **all 4 Walt Disney World parks** (Magic Kingdom, EPCOT, Hollywood Studios, and Animal Kingdom) is polled and logged automatically—even for parks where you don't currently have a tracked ride. When you add a new ride mid-trip, its daily, 7-day, and 30-day charts are immediately populated instead of starting blank.
 
 ### How to Enable It
 

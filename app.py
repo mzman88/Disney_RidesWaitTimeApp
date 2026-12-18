@@ -573,7 +573,11 @@ async def poll_all_parks() -> None:
 
     async with poll_lock:
         async with state_lock:
-            unique_parks = sorted({r["parkId"] for r in app_state["trackedRides"]})
+            unique_parks = (
+                sorted(PARKS.keys())
+                if RECORD_ALL_PARK_RIDES
+                else sorted({r["parkId"] for r in app_state["trackedRides"]})
+            )
 
         if not unique_parks:
             last_poll_at = utc_now_iso()
