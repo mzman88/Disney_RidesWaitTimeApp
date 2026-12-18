@@ -1461,6 +1461,8 @@
     let lastDashboardSignature = null;
     let lastHistorySelectSignature = null;
     let lastHistoryLoadedPollAt = null;
+    let isLoadingState = false;
+    const rideCardMap = new Map();
     const chartInstances = { daily: null, weekly: null, monthly: null };
 
     function getCarbonTheme() {
@@ -1544,6 +1546,9 @@
     }
 
     async function loadState(syncSettingsForm = false) {
+      if (isLoadingState) return;
+      isLoadingState = true;
+      el.countdown.textContent = 'Checking…';
       try {
         const state = await apiFetch('/api/state');
         applyState(state, syncSettingsForm);
@@ -1551,6 +1556,10 @@
         el.countdown.textContent = `Next check in ${secondsLeft}s`;
       } catch (err) {
         showError(err instanceof Error ? err.message : 'Unable to load tracker state');
+        secondsLeft = Math.min(15, currentState.pollIntervalSeconds || 60);
+        el.countdown.textContent = `Retry in ${secondsLeft}s`;
+      } finally {
+        isLoadingState = false;
       }
     }
 
@@ -1614,13 +1623,233 @@
       valueEl.className = 'meta-value';
       valueEl.textContent = value;
       wrapper.append(labelEl, valueEl);
-      return wrapper;
+      return { wrapper, labelEl, valueEl };
+    }
+
+    function createRideCard(ride) {
+      const card = document.createElement('article');
+      card.className = 'cds--tile wait-card';
+      card.dataset.rideId = ride.id;
+
+      const top = document.createElement('div');
+
+      // Header
+      const header = document.createElement('div');
+      header.className = 'card-header';
+
+      const titleWrap = document.createElement('div');
+      const parkLabel = document.createElement('p');
+      parkLabel.className = 'park-label';
+
+      const title = document.createElement('h3');
+      title.className = 'ride-title';
+      titleWrap.append(parkLabel, title);
+
+      const statusTag = document.createElement('span');
+      const statusLabel = document.createElement('span');
+      statusLabel.className = 'cds--tag__label';
+      statusTag.appendChild(statusLabel);
+
+      header.append(titleWrap, statusTag);
+
+      // Wait readout
+      const waitDisplay = document.createElement('div');
+      waitDisplay.className = 'wait-display';
+      const waitNumber = document.createElement('span');
+      waitNumber.className = 'wait-number';
+      const waitUnit = document.createElement('span');
+      waitUnit.className = 'wait-unit';
+      waitDisplay.append(waitNumber, waitUnit);
+
+      // Metadata
+      const metaGrid = document.createElement('div');
+      metaGrid.className = 'meta-grid';
+      const metaQueue = createMetaItem('Lightning Lane', 'N/A');
+      const metaSingle = createMetaItem('Single Rider', 'N/A');
+      const metaApiUpdated = createMetaItem('API Updated', '--');
+      const metaServerChecked = createMetaItem('Server Checked', '--');
+      metaGrid.append(
+        metaQueue.wrapper,
+        metaSingle.wrapper,
+        metaApiUpdated.wrapper,
+        metaServerChecked.wrapper,
+      );
+
+      // Per-ride alert configuration
+      const alertBox = document.createElement('div');
+      alertBox.className = 'alert-box';
+
+      const alertRow = document.createElement('div');
+      alertRow.className = 'alert-row';
+
+      const toggleLabel = document.createElement('label');
+      toggleLabel.className = 'alert-toggle-label';
+
+      const checkbox = document.createElement('input');
+      checkbox.type = 'checkbox';
+
+      const toggleText = document.createElement('span');
+      toggleText.textContent = 'Notify when ≤';
+      toggleLabel.append(checkbox, toggleText);
+
+      const thresholdWrap = document.createElement('div');
+      thresholdWrap.className = 'threshold-input-wrap';
+
+      const thresholdInput = document.createElement('input');
+      thresholdInput.type = 'number';
+      thresholdInput.min = '5';
+      thresholdInput.max = '300';
+      thresholdInput.step = '5';
+      thresholdInput.className = 'threshold-input';
+
+      const minUnit = document.createElement('span');
+      minUnit.textContent = 'min';
+      thresholdWrap.append(thresholdInput, minUnit);
+
+      alertRow.append(toggleLabel, thresholdWrap);
+      alertBox.appendChild(alertRow);
+
+      const alertMeta = document.createElement('p');
+      alertMeta.className = 'alert-meta';
+      alertBox.appendChild(alertMeta);
+
+      const saveRideAlert = async () => {
+        const raw = Number(thresholdInput.value) || 45;
+        const snapped = Math.round(raw / 5) * 5;
+        const parsedThreshold = Math.max(5, Math.min(300, snapped));
+        thresholdInput.value = String(parsedThreshold);
+        try {
+          await apiFetch(`/api/rides/${ride.id}`, {
+            method: 'PATCH',
+            body: JSON.stringify({
+              alertEnabled: checkbox.checked,
+              thresholdMinutes: parsedThreshold,
+            }),
+          });
+          await loadState(false);
+        } catch (err) {
+          showError(err instanceof Error ? err.message : 'Failed to update alert rule');
+        }
+      };
+
+      checkbox.addEventListener('change', saveRideAlert);
+      thresholdInput.addEventListener('change', saveRideAlert);
+
+      top.append(header, waitDisplay, metaGrid, alertBox);
+
+      // Actions
+      const actions = document.createElement('div');
+      actions.className = 'card-actions';
+
+      const removeBtn = document.createElement('button');
+      removeBtn.type = 'button';
+      removeBtn.className = 'cds--btn cds--btn--danger-ghost cds--btn--sm';
+      removeBtn.textContent = 'Remove';
+      removeBtn.addEventListener('click', async () => {
+        try {
+          const state = await apiFetch(`/api/rides/${ride.id}`, { method: 'DELETE' });
+          applyState(state, false);
+        } catch (err) {
+          showError(err instanceof Error ? err.message : 'Failed to remove ride');
+        }
+      });
+
+      actions.appendChild(removeBtn);
+      card.append(top, actions);
+
+      return {
+        card,
+        refs: {
+          parkLabel,
+          title,
+          statusTag,
+          statusLabel,
+          waitNumber,
+          waitUnit,
+          metaQueue,
+          metaSingle,
+          metaApiUpdated,
+          metaServerChecked,
+          checkbox,
+          thresholdInput,
+          alertMeta,
+        },
+      };
+    }
+
+    function patchRideCard(entry, ride) {
+      const { card, refs } = entry;
+      const live = ride.live;
+      card.dataset.park = ride.parkName || '';
+      const status = live?.status || 'LOADING';
+      const standbyWait = live?.queue?.STANDBY?.waitTime;
+      if (status !== 'OPERATING' || typeof standbyWait !== 'number') {
+        card.dataset.waitTone = 'down';
+      } else if (standbyWait <= 30) {
+        card.dataset.waitTone = 'short';
+      } else if (standbyWait <= 55) {
+        card.dataset.waitTone = 'moderate';
+      } else {
+        card.dataset.waitTone = 'busy';
+      }
+
+      refs.parkLabel.textContent = ride.parkName || 'Walt Disney World';
+      refs.title.textContent = live?.name || ride.name;
+      refs.statusTag.className = `cds--tag ${STATUS_CLASS_MAP[status] || 'cds--tag--cool-gray'}`;
+      refs.statusLabel.textContent = status;
+
+      if (typeof standbyWait === 'number') {
+        refs.waitNumber.textContent = String(standbyWait);
+        refs.waitUnit.textContent = 'min';
+      } else {
+        refs.waitNumber.textContent = '--';
+        refs.waitUnit.textContent = status === 'OPERATING' ? 'min' : '';
+      }
+
+      const paid = live?.queue?.PAID_RETURN_TIME;
+      const returnQueue = live?.queue?.RETURN_TIME;
+      let queueLabel = 'Lightning Lane';
+      let queueValue = 'N/A';
+      if (paid) {
+        const price = paid.price?.formatted ? ` (${paid.price.formatted})` : '';
+        queueValue = `${paid.state || 'N/A'}${price}`;
+      } else if (returnQueue) {
+        queueLabel = 'Return Time';
+        queueValue = returnQueue.state || 'N/A';
+      }
+      refs.metaQueue.labelEl.textContent = queueLabel;
+      refs.metaQueue.valueEl.textContent = queueValue;
+
+      const singleRider = live?.queue?.SINGLE_RIDER?.waitTime;
+      refs.metaSingle.valueEl.textContent = typeof singleRider === 'number' ? `${singleRider} min` : 'N/A';
+      refs.metaApiUpdated.valueEl.textContent = formatTime(live?.lastUpdated);
+      refs.metaServerChecked.valueEl.textContent = formatTime(currentState.lastPollAt);
+
+      if (document.activeElement !== refs.checkbox) {
+        refs.checkbox.checked = Boolean(ride.alertEnabled);
+      }
+      if (document.activeElement !== refs.thresholdInput) {
+        refs.thresholdInput.value = String(ride.thresholdMinutes ?? 45);
+      }
+
+      if (currentState.settings.notificationsEnabled === false) {
+        refs.alertMeta.textContent = ride.alertEnabled
+          ? 'All notifications paused in Settings tab'
+          : 'Alert off (all notifications paused)';
+      } else if (ride.alertEnabled && !currentState.settings.ntfyTopic) {
+        refs.alertMeta.textContent = 'Set an ntfy topic in Settings tab to receive alerts.';
+      } else if (ride.lastAlertedAt) {
+        refs.alertMeta.textContent = `Last alerted: ${formatTime(ride.lastAlertedAt)}`;
+      } else {
+        refs.alertMeta.textContent = ride.alertEnabled ? 'Alert armed' : 'Alert off';
+      }
     }
 
     function renderDashboard() {
-      el.dashboardGrid.innerHTML = '';
-
-      if (currentState.trackedRides.length === 0) {
+      const rides = currentState.trackedRides || [];
+      if (rides.length === 0) {
+        rideCardMap.clear();
+        el.dashboardGrid.innerHTML = '';
         const empty = document.createElement('div');
         empty.className = 'cds--tile empty-state';
         empty.textContent = 'No rides tracked yet. Pick a park and ride above to add one.';
@@ -1628,187 +1857,30 @@
         return;
       }
 
-      for (const ride of currentState.trackedRides) {
-        const live = ride.live;
-        const card = document.createElement('article');
-        card.className = 'cds--tile wait-card';
-        card.dataset.park = ride.parkName || '';
-        const status = live?.status || 'LOADING';
-        const standbyWait = live?.queue?.STANDBY?.waitTime;
-        if (status !== 'OPERATING' || typeof standbyWait !== 'number') {
-          card.dataset.waitTone = 'down';
-        } else if (standbyWait <= 30) {
-          card.dataset.waitTone = 'short';
-        } else if (standbyWait <= 55) {
-          card.dataset.waitTone = 'moderate';
-        } else {
-          card.dataset.waitTone = 'busy';
+      const emptyEl = el.dashboardGrid.querySelector('.empty-state');
+      if (emptyEl) emptyEl.remove();
+
+      const activeIds = new Set(rides.map((r) => r.id));
+      for (const [rideId, entry] of rideCardMap.entries()) {
+        if (!activeIds.has(rideId)) {
+          entry.card.remove();
+          rideCardMap.delete(rideId);
         }
-
-        const top = document.createElement('div');
-
-        // Header
-        const header = document.createElement('div');
-        header.className = 'card-header';
-
-        const titleWrap = document.createElement('div');
-        const parkLabel = document.createElement('p');
-        parkLabel.className = 'park-label';
-        parkLabel.textContent = ride.parkName || 'Walt Disney World';
-
-        const title = document.createElement('h3');
-        title.className = 'ride-title';
-        title.textContent = live?.name || ride.name;
-        titleWrap.append(parkLabel, title);
-
-        const statusTag = document.createElement('span');
-        statusTag.className = `cds--tag ${STATUS_CLASS_MAP[status] || 'cds--tag--cool-gray'}`;
-        const statusLabel = document.createElement('span');
-        statusLabel.className = 'cds--tag__label';
-        statusLabel.textContent = status;
-        statusTag.appendChild(statusLabel);
-
-        header.append(titleWrap, statusTag);
-
-        // Wait readout
-        const waitDisplay = document.createElement('div');
-        waitDisplay.className = 'wait-display';
-        const waitNumber = document.createElement('span');
-        waitNumber.className = 'wait-number';
-        const waitUnit = document.createElement('span');
-        waitUnit.className = 'wait-unit';
-
-        if (typeof standbyWait === 'number') {
-          waitNumber.textContent = String(standbyWait);
-          waitUnit.textContent = 'min';
-        } else {
-          waitNumber.textContent = '--';
-          waitUnit.textContent = status === 'OPERATING' ? 'min' : '';
-        }
-        waitDisplay.append(waitNumber, waitUnit);
-
-        // Metadata
-        const metaGrid = document.createElement('div');
-        metaGrid.className = 'meta-grid';
-
-        const paid = live?.queue?.PAID_RETURN_TIME;
-        const returnQueue = live?.queue?.RETURN_TIME;
-        let queueLabel = 'Lightning Lane';
-        let queueValue = 'N/A';
-        if (paid) {
-          const price = paid.price?.formatted ? ` (${paid.price.formatted})` : '';
-          queueValue = `${paid.state || 'N/A'}${price}`;
-        } else if (returnQueue) {
-          queueLabel = 'Return Time';
-          queueValue = returnQueue.state || 'N/A';
-        }
-
-        const singleRider = live?.queue?.SINGLE_RIDER?.waitTime;
-        const singleValue = typeof singleRider === 'number' ? `${singleRider} min` : 'N/A';
-
-        metaGrid.append(
-          createMetaItem(queueLabel, queueValue),
-          createMetaItem('Single Rider', singleValue),
-          createMetaItem('API Updated', formatTime(live?.lastUpdated)),
-          createMetaItem('Server Checked', formatTime(currentState.lastPollAt)),
-        );
-
-        // Per-ride alert configuration
-        const alertBox = document.createElement('div');
-        alertBox.className = 'alert-box';
-
-        const alertRow = document.createElement('div');
-        alertRow.className = 'alert-row';
-
-        const toggleLabel = document.createElement('label');
-        toggleLabel.className = 'alert-toggle-label';
-
-        const checkbox = document.createElement('input');
-        checkbox.type = 'checkbox';
-        checkbox.checked = Boolean(ride.alertEnabled);
-
-        const toggleText = document.createElement('span');
-        toggleText.textContent = 'Notify when ≤';
-        toggleLabel.append(checkbox, toggleText);
-
-        const thresholdWrap = document.createElement('div');
-        thresholdWrap.className = 'threshold-input-wrap';
-
-        const thresholdInput = document.createElement('input');
-        thresholdInput.type = 'number';
-        thresholdInput.min = '5';
-        thresholdInput.max = '300';
-        thresholdInput.step = '5';
-        thresholdInput.className = 'threshold-input';
-        thresholdInput.value = String(ride.thresholdMinutes ?? 45);
-
-        const minUnit = document.createElement('span');
-        minUnit.textContent = 'min';
-        thresholdWrap.append(thresholdInput, minUnit);
-
-        alertRow.append(toggleLabel, thresholdWrap);
-        alertBox.appendChild(alertRow);
-
-        const alertMeta = document.createElement('p');
-        alertMeta.className = 'alert-meta';
-        if (currentState.settings.notificationsEnabled === false) {
-          alertMeta.textContent = ride.alertEnabled
-            ? 'All notifications paused in Settings tab'
-            : 'Alert off (all notifications paused)';
-        } else if (ride.alertEnabled && !currentState.settings.ntfyTopic) {
-          alertMeta.textContent = 'Set an ntfy topic in Settings tab to receive alerts.';
-        } else if (ride.lastAlertedAt) {
-          alertMeta.textContent = `Last alerted: ${formatTime(ride.lastAlertedAt)}`;
-        } else {
-          alertMeta.textContent = ride.alertEnabled ? 'Alert armed' : 'Alert off';
-        }
-        alertBox.appendChild(alertMeta);
-
-        const saveRideAlert = async () => {
-          const raw = Number(thresholdInput.value) || 45;
-          const snapped = Math.round(raw / 5) * 5;
-          const parsedThreshold = Math.max(5, Math.min(300, snapped));
-          thresholdInput.value = String(parsedThreshold);
-          try {
-            await apiFetch(`/api/rides/${ride.id}`, {
-              method: 'PATCH',
-              body: JSON.stringify({
-                alertEnabled: checkbox.checked,
-                thresholdMinutes: parsedThreshold,
-              }),
-            });
-            await loadState(false);
-          } catch (err) {
-            showError(err instanceof Error ? err.message : 'Failed to update alert rule');
-          }
-        };
-
-        checkbox.addEventListener('change', saveRideAlert);
-        thresholdInput.addEventListener('change', saveRideAlert);
-
-        top.append(header, waitDisplay, metaGrid, alertBox);
-
-        // Actions
-        const actions = document.createElement('div');
-        actions.className = 'card-actions';
-
-        const removeBtn = document.createElement('button');
-        removeBtn.type = 'button';
-        removeBtn.className = 'cds--btn cds--btn--danger-ghost cds--btn--sm';
-        removeBtn.textContent = 'Remove';
-        removeBtn.addEventListener('click', async () => {
-          try {
-            const state = await apiFetch(`/api/rides/${ride.id}`, { method: 'DELETE' });
-            applyState(state, false);
-          } catch (err) {
-            showError(err instanceof Error ? err.message : 'Failed to remove ride');
-          }
-        });
-
-        actions.appendChild(removeBtn);
-        card.append(top, actions);
-        el.dashboardGrid.appendChild(card);
       }
+
+      rides.forEach((ride, idx) => {
+        let entry = rideCardMap.get(ride.id);
+        if (!entry) {
+          entry = createRideCard(ride);
+          rideCardMap.set(ride.id, entry);
+        }
+        patchRideCard(entry, ride);
+
+        const currentAtIdx = el.dashboardGrid.children[idx];
+        if (currentAtIdx !== entry.card) {
+          el.dashboardGrid.insertBefore(entry.card, currentAtIdx || null);
+        }
+      });
     }
 
     el.generateTopicBtn.addEventListener('click', () => {
@@ -1930,11 +2002,13 @@
     });
 
     setInterval(() => {
-      secondsLeft -= 1;
-      if (secondsLeft <= 0) {
-        loadState(false);
-      } else {
+      if (isLoadingState) return;
+      if (secondsLeft > 1) {
+        secondsLeft -= 1;
         el.countdown.textContent = `Next check in ${secondsLeft}s`;
+      } else {
+        secondsLeft = 0;
+        loadState(false);
       }
     }, 1000);
 
