@@ -158,6 +158,7 @@ let eventSource = null;
 let sseReconnectTimer = null;
 let lastFallbackPollMs = 0;
 const rideCardMap = new Map();
+const pendingThresholdTimers = new Map();
 const chartInstances = { daily: null, weekly: null, monthly: null };
 
 function getCarbonTheme() {
@@ -543,6 +544,12 @@ function createRideCard(ride) {
   const thresholdWrap = document.createElement('div');
   thresholdWrap.className = 'threshold-input-wrap';
 
+  const minusBtn = document.createElement('button');
+  minusBtn.type = 'button';
+  minusBtn.className = 'stepper-btn';
+  minusBtn.textContent = '−';
+  minusBtn.setAttribute('aria-label', 'Decrease threshold by 5 minutes');
+
   const thresholdInput = document.createElement('input');
   thresholdInput.type = 'number';
   thresholdInput.min = '5';
@@ -550,9 +557,15 @@ function createRideCard(ride) {
   thresholdInput.step = '5';
   thresholdInput.className = 'threshold-input';
 
+  const plusBtn = document.createElement('button');
+  plusBtn.type = 'button';
+  plusBtn.className = 'stepper-btn';
+  plusBtn.textContent = '+';
+  plusBtn.setAttribute('aria-label', 'Increase threshold by 5 minutes');
+
   const minUnit = document.createElement('span');
   minUnit.textContent = 'min';
-  thresholdWrap.append(thresholdInput, minUnit);
+  thresholdWrap.append(minusBtn, thresholdInput, plusBtn, minUnit);
 
   alertRow.append(toggleLabel, thresholdWrap);
   alertBox.appendChild(alertRow);
@@ -574,12 +587,31 @@ function createRideCard(ride) {
           thresholdMinutes: parsedThreshold,
         }),
       });
-      await loadState(false);
+      if (!sseConnected) await loadState(false);
     } catch (err) {
       showError(err instanceof Error ? err.message : 'Failed to update alert rule');
     }
   };
 
+  const scheduleDebouncedThresholdSave = () => {
+    const prev = pendingThresholdTimers.get(ride.id);
+    if (prev) clearTimeout(prev);
+    const timerId = setTimeout(async () => {
+      pendingThresholdTimers.delete(ride.id);
+      await saveRideAlert();
+    }, 350);
+    pendingThresholdTimers.set(ride.id, timerId);
+  };
+
+  const stepThreshold = (delta) => {
+    const cur = Number(thresholdInput.value) || 45;
+    const next = Math.max(5, Math.min(300, Math.round((cur + delta) / 5) * 5));
+    thresholdInput.value = String(next);
+    scheduleDebouncedThresholdSave();
+  };
+
+  minusBtn.addEventListener('click', () => stepThreshold(-5));
+  plusBtn.addEventListener('click', () => stepThreshold(5));
   checkbox.addEventListener('change', saveRideAlert);
   thresholdInput.addEventListener('change', saveRideAlert);
 
@@ -702,7 +734,7 @@ function patchRideCard(entry, ride) {
   if (document.activeElement !== refs.checkbox) {
     refs.checkbox.checked = Boolean(ride.alertEnabled);
   }
-  if (document.activeElement !== refs.thresholdInput) {
+  if (document.activeElement !== refs.thresholdInput && !pendingThresholdTimers.has(ride.id)) {
     refs.thresholdInput.value = String(ride.thresholdMinutes ?? 45);
   }
 

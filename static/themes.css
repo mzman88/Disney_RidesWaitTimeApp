@@ -415,3 +415,10 @@ body[data-theme]:not([data-theme="carbon"]) .history-date-input {
 body[data-theme]:not([data-theme="carbon"]) .heatmap-table th {
   color: var(--ed-muted);
 }
+
+body[data-theme]:not([data-theme="carbon"]) .stepper-btn {
+  background-color: var(--ed-surface-2);
+  border-radius: calc(var(--ed-radius) - 4px);
+  border: 1px solid var(--ed-border);
+  color: var(--ed-text);
+}
