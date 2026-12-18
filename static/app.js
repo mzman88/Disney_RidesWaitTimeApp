@@ -1,0 +1,1099 @@
+const STATUS_CLASS_MAP = {
+  OPERATING: 'cds--tag--green',
+  DOWN: 'cds--tag--red',
+  CLOSED: 'cds--tag--cool-gray',
+  REFURBISHMENT: 'cds--tag--purple',
+};
+
+const parkRidesCache = new Map();
+let currentState = {
+  settings: { notificationsEnabled: true, ntfyServer: 'https://ntfy.sh', ntfyTopic: '', cooldownMinutes: 45 },
+  trackedRides: [],
+  lastPollAt: null,
+  lastPollError: null,
+  pollIntervalSeconds: 60,
+};
+let secondsLeft = 60;
+
+const el = {
+  notificationsEnabled: document.getElementById('notifications-enabled'),
+  ntfyTopic: document.getElementById('ntfy-topic'),
+  ntfyServer: document.getElementById('ntfy-server'),
+  cooldownMinutes: document.getElementById('cooldown-minutes'),
+  generateTopicBtn: document.getElementById('generate-topic-btn'),
+  settingsForm: document.getElementById('settings-form'),
+  saveSettingsBtn: document.getElementById('save-settings-btn'),
+  testAlertBtn: document.getElementById('test-alert-btn'),
+  settingsFeedback: document.getElementById('settings-feedback'),
+  parkSelect: document.getElementById('park-select'),
+  rideSelect: document.getElementById('ride-select'),
+  addRideBtn: document.getElementById('add-ride-btn'),
+  addRideForm: document.getElementById('add-ride-form'),
+  dashboardGrid: document.getElementById('dashboard-grid'),
+  refreshAllBtn: document.getElementById('refresh-all-btn'),
+  countdown: document.getElementById('countdown'),
+  errorBanner: document.getElementById('error-banner'),
+  errorMessage: document.getElementById('error-message'),
+  tabBtnLive: document.getElementById('tab-btn-live'),
+  tabBtnHistory: document.getElementById('tab-btn-history'),
+  tabBtnNotifications: document.getElementById('tab-btn-notifications'),
+  tabPanelLive: document.getElementById('tab-panel-live'),
+  tabPanelHistory: document.getElementById('tab-panel-history'),
+  tabPanelNotifications: document.getElementById('tab-panel-notifications'),
+  historyRideSelect: document.getElementById('history-ride-select'),
+  dayTodayBtn: document.getElementById('day-today-btn'),
+  dayYesterdayBtn: document.getElementById('day-yesterday-btn'),
+  operatingWindows: document.getElementById('operating-windows'),
+  dailyChartTitle: document.getElementById('daily-chart-title'),
+  weatherSummary: document.getElementById('weather-summary'),
+  chartDaily: document.getElementById('chart-daily'),
+  chartWeekly: document.getElementById('chart-weekly'),
+  chartMonthly: document.getElementById('chart-monthly'),
+  themeDesktopSelect: document.getElementById('theme-desktop-select'),
+  themeMobileSelect: document.getElementById('theme-mobile-select'),
+  themeColorSelect: document.getElementById('theme-color-select'),
+  addRideSection: document.getElementById('add-ride-section'),
+  toggleAddRideBtn: document.getElementById('toggle-add-ride-btn'),
+};
+
+let activeTab = 'live';
+let historyDay = 'today';
+let lastHistoryPayload = null;
+let lastDashboardSignature = null;
+let lastHistorySelectSignature = null;
+let lastHistoryLoadedPollAt = null;
+let isLoadingState = false;
+let sseConnected = false;
+let eventSource = null;
+let sseReconnectTimer = null;
+let lastFallbackPollMs = 0;
+const rideCardMap = new Map();
+const chartInstances = { daily: null, weekly: null, monthly: null };
+
+function getCarbonTheme() {
+  return document.body.classList.contains('cds--g100') ? 'g100' : 'g10';
+}
+
+function formatTime(isoString) {
+  if (!isoString) return '--';
+  const date = new Date(isoString);
+  return Number.isNaN(date.getTime())
+    ? '--'
+    : date.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', second: '2-digit' });
+}
+
+function showError(message) {
+  el.errorMessage.textContent = message;
+  el.errorBanner.classList.add('is-visible');
+}
+
+function clearError() {
+  el.errorBanner.classList.remove('is-visible');
+}
+
+function setSettingsFeedback(message) {
+  el.settingsFeedback.textContent = message;
+}
+
+async function apiFetch(url, options = {}) {
+  const resp = await fetch(url, {
+    headers: { 'Content-Type': 'application/json', ...(options.headers || {}) },
+    ...options,
+  });
+  if (!resp.ok) {
+    let detail = `HTTP ${resp.status}`;
+    try {
+      const errData = await resp.json();
+      if (errData.detail) detail = errData.detail;
+    } catch (_) {}
+    throw new Error(detail);
+  }
+  return resp.json();
+}
+
+function populateSettingsForm(settings) {
+  el.notificationsEnabled.checked = settings.notificationsEnabled !== false;
+  el.ntfyTopic.value = settings.ntfyTopic || '';
+  el.ntfyServer.value = settings.ntfyServer || 'https://ntfy.sh';
+  el.cooldownMinutes.value = String(settings.cooldownMinutes || 45);
+}
+
+function applyState(state, syncSettingsForm = false) {
+  currentState = state;
+  if (state.lastPollError) {
+    showError(`Background poll error: ${state.lastPollError}`);
+  } else {
+    clearError();
+  }
+  if (syncSettingsForm) {
+    populateSettingsForm(state.settings);
+  }
+  const dashboardSignature = JSON.stringify({
+    lastPollAt: state.lastPollAt,
+    trackedRides: state.trackedRides,
+    ntfyTopic: state.settings?.ntfyTopic || '',
+    notificationsEnabled: state.settings?.notificationsEnabled !== false,
+  });
+  if (dashboardSignature !== lastDashboardSignature) {
+    lastDashboardSignature = dashboardSignature;
+    renderDashboard();
+  }
+  populateHistoryRideSelect();
+  if (
+    activeTab === 'history' &&
+    (historyDay === 'today' || !lastHistoryPayload) &&
+    state.lastPollAt !== lastHistoryLoadedPollAt
+  ) {
+    loadHistory();
+  }
+  const cachedRides = parkRidesCache.get(el.parkSelect.value);
+  if (cachedRides) renderRideOptions(cachedRides);
+}
+
+function computeSecondsRemaining() {
+  const interval = currentState.pollIntervalSeconds || 60;
+  if (!currentState.lastPollAt) return interval;
+  const lastMs = new Date(currentState.lastPollAt).getTime();
+  if (Number.isNaN(lastMs)) return interval;
+  const elapsedSec = Math.floor((Date.now() - lastMs) / 1000);
+  return Math.max(0, interval - elapsedSec);
+}
+
+function syncCountdownDisplay() {
+  if (isLoadingState) return;
+  const remaining = computeSecondsRemaining();
+  secondsLeft = remaining;
+  if (remaining > 0) {
+    el.countdown.textContent = `Next check in ${remaining}s`;
+  } else {
+    el.countdown.textContent = sseConnected ? 'Updating…' : 'Checking…';
+  }
+}
+
+function connectSSE() {
+  if (typeof EventSource === 'undefined') {
+    sseConnected = false;
+    return;
+  }
+  if (eventSource) {
+    try { eventSource.close(); } catch (_) {}
+    eventSource = null;
+  }
+
+  let firstEventSynced = false;
+  const es = new EventSource('/api/events');
+  eventSource = es;
+
+  es.onopen = () => {
+    sseConnected = true;
+  };
+
+  es.addEventListener('state', (evt) => {
+    try {
+      const state = JSON.parse(evt.data);
+      sseConnected = true;
+      applyState(state, !firstEventSynced);
+      firstEventSynced = true;
+      syncCountdownDisplay();
+    } catch (_) {}
+  });
+
+  es.onerror = () => {
+    sseConnected = false;
+    if (es.readyState === EventSource.CLOSED && !sseReconnectTimer) {
+      sseReconnectTimer = setTimeout(() => {
+        sseReconnectTimer = null;
+        if (navigator.onLine) connectSSE();
+      }, 5000);
+    }
+  };
+}
+
+async function loadState(syncSettingsForm = false) {
+  if (isLoadingState) return;
+  isLoadingState = true;
+  el.countdown.textContent = 'Checking…';
+  try {
+    const state = await apiFetch('/api/state');
+    applyState(state, syncSettingsForm);
+    syncCountdownDisplay();
+  } catch (err) {
+    showError(err instanceof Error ? err.message : 'Unable to load tracker state');
+    secondsLeft = Math.min(15, currentState.pollIntervalSeconds || 60);
+    el.countdown.textContent = `Retry in ${secondsLeft}s`;
+  } finally {
+    isLoadingState = false;
+  }
+}
+
+async function loadRidesForPark(parkId) {
+  el.rideSelect.disabled = true;
+  el.addRideBtn.disabled = true;
+  el.rideSelect.innerHTML = '<option value="">Loading rides…</option>';
+
+  try {
+    let rides = parkRidesCache.get(parkId);
+    if (!rides) {
+      const data = await apiFetch(`/api/parks/${parkId}/rides`);
+      rides = data.rides || [];
+      parkRidesCache.set(parkId, rides);
+    }
+    renderRideOptions(rides);
+  } catch (err) {
+    el.rideSelect.innerHTML = '<option value="">Unable to load rides</option>';
+    showError(err instanceof Error ? err.message : 'Network error loading rides');
+  }
+}
+
+function renderRideOptions(rides) {
+  const trackedIds = new Set(currentState.trackedRides.map((r) => r.id));
+  el.rideSelect.innerHTML = '';
+
+  if (rides.length === 0) {
+    const opt = document.createElement('option');
+    opt.value = '';
+    opt.textContent = 'No attractions found';
+    el.rideSelect.appendChild(opt);
+    el.rideSelect.disabled = true;
+    el.addRideBtn.disabled = true;
+    return;
+  }
+
+  let hasAvailable = false;
+  for (const ride of rides) {
+    const opt = document.createElement('option');
+    opt.value = ride.id;
+    const alreadyTracked = trackedIds.has(ride.id);
+    opt.textContent = alreadyTracked ? `${ride.name} (Added)` : ride.name;
+    opt.disabled = alreadyTracked;
+    if (!alreadyTracked && !hasAvailable) {
+      opt.selected = true;
+      hasAvailable = true;
+    }
+    el.rideSelect.appendChild(opt);
+  }
+
+  el.rideSelect.disabled = false;
+  el.addRideBtn.disabled = !hasAvailable;
+}
+
+function createMetaItem(label, value) {
+  const wrapper = document.createElement('div');
+  const labelEl = document.createElement('p');
+  labelEl.className = 'meta-label';
+  labelEl.textContent = label;
+  const valueEl = document.createElement('p');
+  valueEl.className = 'meta-value';
+  valueEl.textContent = value;
+  wrapper.append(labelEl, valueEl);
+  return { wrapper, labelEl, valueEl };
+}
+
+function createRideCard(ride) {
+  const card = document.createElement('article');
+  card.className = 'cds--tile wait-card';
+  card.dataset.rideId = ride.id;
+
+  const top = document.createElement('div');
+
+  // Header
+  const header = document.createElement('div');
+  header.className = 'card-header';
+
+  const titleWrap = document.createElement('div');
+  const parkLabel = document.createElement('p');
+  parkLabel.className = 'park-label';
+
+  const title = document.createElement('h3');
+  title.className = 'ride-title';
+  titleWrap.append(parkLabel, title);
+
+  const statusTag = document.createElement('span');
+  const statusLabel = document.createElement('span');
+  statusLabel.className = 'cds--tag__label';
+  statusTag.appendChild(statusLabel);
+
+  header.append(titleWrap, statusTag);
+
+  // Wait readout
+  const waitDisplay = document.createElement('div');
+  waitDisplay.className = 'wait-display';
+  const waitNumber = document.createElement('span');
+  waitNumber.className = 'wait-number';
+  const waitUnit = document.createElement('span');
+  waitUnit.className = 'wait-unit';
+  waitDisplay.append(waitNumber, waitUnit);
+
+  // Metadata
+  const metaGrid = document.createElement('div');
+  metaGrid.className = 'meta-grid';
+  const metaQueue = createMetaItem('Lightning Lane', 'N/A');
+  const metaSingle = createMetaItem('Single Rider', 'N/A');
+  const metaApiUpdated = createMetaItem('API Updated', '--');
+  const metaServerChecked = createMetaItem('Server Checked', '--');
+  metaGrid.append(
+    metaQueue.wrapper,
+    metaSingle.wrapper,
+    metaApiUpdated.wrapper,
+    metaServerChecked.wrapper,
+  );
+
+  // Per-ride alert configuration
+  const alertBox = document.createElement('div');
+  alertBox.className = 'alert-box';
+
+  const alertRow = document.createElement('div');
+  alertRow.className = 'alert-row';
+
+  const toggleLabel = document.createElement('label');
+  toggleLabel.className = 'alert-toggle-label';
+
+  const checkbox = document.createElement('input');
+  checkbox.type = 'checkbox';
+
+  const toggleText = document.createElement('span');
+  toggleText.textContent = 'Notify when ≤';
+  toggleLabel.append(checkbox, toggleText);
+
+  const thresholdWrap = document.createElement('div');
+  thresholdWrap.className = 'threshold-input-wrap';
+
+  const thresholdInput = document.createElement('input');
+  thresholdInput.type = 'number';
+  thresholdInput.min = '5';
+  thresholdInput.max = '300';
+  thresholdInput.step = '5';
+  thresholdInput.className = 'threshold-input';
+
+  const minUnit = document.createElement('span');
+  minUnit.textContent = 'min';
+  thresholdWrap.append(thresholdInput, minUnit);
+
+  alertRow.append(toggleLabel, thresholdWrap);
+  alertBox.appendChild(alertRow);
+
+  const alertMeta = document.createElement('p');
+  alertMeta.className = 'alert-meta';
+  alertBox.appendChild(alertMeta);
+
+  const saveRideAlert = async () => {
+    const raw = Number(thresholdInput.value) || 45;
+    const snapped = Math.round(raw / 5) * 5;
+    const parsedThreshold = Math.max(5, Math.min(300, snapped));
+    thresholdInput.value = String(parsedThreshold);
+    try {
+      await apiFetch(`/api/rides/${ride.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          alertEnabled: checkbox.checked,
+          thresholdMinutes: parsedThreshold,
+        }),
+      });
+      await loadState(false);
+    } catch (err) {
+      showError(err instanceof Error ? err.message : 'Failed to update alert rule');
+    }
+  };
+
+  checkbox.addEventListener('change', saveRideAlert);
+  thresholdInput.addEventListener('change', saveRideAlert);
+
+  top.append(header, waitDisplay, metaGrid, alertBox);
+
+  // Actions
+  const actions = document.createElement('div');
+  actions.className = 'card-actions';
+
+  const removeBtn = document.createElement('button');
+  removeBtn.type = 'button';
+  removeBtn.className = 'cds--btn cds--btn--danger-ghost cds--btn--sm';
+  removeBtn.textContent = 'Remove';
+  removeBtn.addEventListener('click', async () => {
+    try {
+      const state = await apiFetch(`/api/rides/${ride.id}`, { method: 'DELETE' });
+      applyState(state, false);
+    } catch (err) {
+      showError(err instanceof Error ? err.message : 'Failed to remove ride');
+    }
+  });
+
+  actions.appendChild(removeBtn);
+  card.append(top, actions);
+
+  return {
+    card,
+    refs: {
+      parkLabel,
+      title,
+      statusTag,
+      statusLabel,
+      waitNumber,
+      waitUnit,
+      metaQueue,
+      metaSingle,
+      metaApiUpdated,
+      metaServerChecked,
+      checkbox,
+      thresholdInput,
+      alertMeta,
+    },
+  };
+}
+
+function patchRideCard(entry, ride) {
+  const { card, refs } = entry;
+  const live = ride.live;
+  card.dataset.park = ride.parkName || '';
+  const status = live?.status || 'LOADING';
+  const standbyWait = live?.queue?.STANDBY?.waitTime;
+  if (status !== 'OPERATING' || typeof standbyWait !== 'number') {
+    card.dataset.waitTone = 'down';
+  } else if (standbyWait <= 30) {
+    card.dataset.waitTone = 'short';
+  } else if (standbyWait <= 55) {
+    card.dataset.waitTone = 'moderate';
+  } else {
+    card.dataset.waitTone = 'busy';
+  }
+
+  refs.parkLabel.textContent = ride.parkName || 'Walt Disney World';
+  refs.title.textContent = live?.name || ride.name;
+  refs.statusTag.className = `cds--tag ${STATUS_CLASS_MAP[status] || 'cds--tag--cool-gray'}`;
+  refs.statusLabel.textContent = status;
+
+  if (typeof standbyWait === 'number') {
+    refs.waitNumber.textContent = String(standbyWait);
+    refs.waitUnit.textContent = 'min';
+  } else {
+    refs.waitNumber.textContent = '--';
+    refs.waitUnit.textContent = status === 'OPERATING' ? 'min' : '';
+  }
+
+  const paid = live?.queue?.PAID_RETURN_TIME;
+  const returnQueue = live?.queue?.RETURN_TIME;
+  let queueLabel = 'Lightning Lane';
+  let queueValue = 'N/A';
+  if (paid) {
+    const price = paid.price?.formatted ? ` (${paid.price.formatted})` : '';
+    queueValue = `${paid.state || 'N/A'}${price}`;
+  } else if (returnQueue) {
+    queueLabel = 'Return Time';
+    queueValue = returnQueue.state || 'N/A';
+  }
+  refs.metaQueue.labelEl.textContent = queueLabel;
+  refs.metaQueue.valueEl.textContent = queueValue;
+
+  const singleRider = live?.queue?.SINGLE_RIDER?.waitTime;
+  refs.metaSingle.valueEl.textContent = typeof singleRider === 'number' ? `${singleRider} min` : 'N/A';
+  refs.metaApiUpdated.valueEl.textContent = formatTime(live?.lastUpdated);
+  refs.metaServerChecked.valueEl.textContent = formatTime(currentState.lastPollAt);
+
+  if (document.activeElement !== refs.checkbox) {
+    refs.checkbox.checked = Boolean(ride.alertEnabled);
+  }
+  if (document.activeElement !== refs.thresholdInput) {
+    refs.thresholdInput.value = String(ride.thresholdMinutes ?? 45);
+  }
+
+  if (currentState.settings.notificationsEnabled === false) {
+    refs.alertMeta.textContent = ride.alertEnabled
+      ? 'All notifications paused in Settings tab'
+      : 'Alert off (all notifications paused)';
+  } else if (ride.alertEnabled && !currentState.settings.ntfyTopic) {
+    refs.alertMeta.textContent = 'Set an ntfy topic in Settings tab to receive alerts.';
+  } else if (ride.lastAlertedAt) {
+    refs.alertMeta.textContent = `Last alerted: ${formatTime(ride.lastAlertedAt)}`;
+  } else {
+    refs.alertMeta.textContent = ride.alertEnabled ? 'Alert armed' : 'Alert off';
+  }
+}
+
+function renderDashboard() {
+  const rides = currentState.trackedRides || [];
+  if (rides.length === 0) {
+    rideCardMap.clear();
+    el.dashboardGrid.innerHTML = '';
+    const empty = document.createElement('div');
+    empty.className = 'cds--tile empty-state';
+    empty.textContent = 'No rides tracked yet. Pick a park and ride above to add one.';
+    el.dashboardGrid.appendChild(empty);
+    return;
+  }
+
+  const emptyEl = el.dashboardGrid.querySelector('.empty-state');
+  if (emptyEl) emptyEl.remove();
+
+  const activeIds = new Set(rides.map((r) => r.id));
+  for (const [rideId, entry] of rideCardMap.entries()) {
+    if (!activeIds.has(rideId)) {
+      entry.card.remove();
+      rideCardMap.delete(rideId);
+    }
+  }
+
+  rides.forEach((ride, idx) => {
+    let entry = rideCardMap.get(ride.id);
+    if (!entry) {
+      entry = createRideCard(ride);
+      rideCardMap.set(ride.id, entry);
+    }
+    patchRideCard(entry, ride);
+
+    const currentAtIdx = el.dashboardGrid.children[idx];
+    if (currentAtIdx !== entry.card) {
+      el.dashboardGrid.insertBefore(entry.card, currentAtIdx || null);
+    }
+  });
+}
+
+el.generateTopicBtn.addEventListener('click', () => {
+  const bytes = new Uint8Array(6);
+  if (window.crypto && typeof window.crypto.getRandomValues === 'function') {
+    window.crypto.getRandomValues(bytes);
+  } else {
+    for (let i = 0; i < bytes.length; i++) bytes[i] = Math.floor(Math.random() * 256);
+  }
+  const randomHex = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+  el.ntfyTopic.value = `wdw-trip-${randomHex}`;
+  setSettingsFeedback('Generated a new topic — click Save settings to apply.');
+});
+
+async function saveSettingsPayload() {
+  await apiFetch('/api/settings', {
+    method: 'PUT',
+    body: JSON.stringify({
+      notificationsEnabled: el.notificationsEnabled.checked,
+      ntfyTopic: el.ntfyTopic.value.trim(),
+      ntfyServer: el.ntfyServer.value.trim() || 'https://ntfy.sh',
+      cooldownMinutes: Number(el.cooldownMinutes.value) || 45,
+    }),
+  });
+}
+
+el.notificationsEnabled.addEventListener('change', async () => {
+  setSettingsFeedback('Saving…');
+  try {
+    await saveSettingsPayload();
+    await loadState(true);
+    setSettingsFeedback(
+      el.notificationsEnabled.checked
+        ? 'All trip notifications enabled.'
+        : 'All trip notifications paused (ride settings kept).'
+    );
+  } catch (err) {
+    setSettingsFeedback('');
+    showError(err instanceof Error ? err.message : 'Failed to update notifications setting');
+  }
+});
+
+el.settingsForm.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  el.saveSettingsBtn.disabled = true;
+  setSettingsFeedback('Saving…');
+  try {
+    await saveSettingsPayload();
+    await loadState(true);
+    setSettingsFeedback('Settings saved.');
+  } catch (err) {
+    setSettingsFeedback('');
+    showError(err instanceof Error ? err.message : 'Failed to save settings');
+  } finally {
+    el.saveSettingsBtn.disabled = false;
+  }
+});
+
+el.testAlertBtn.addEventListener('click', async () => {
+  el.testAlertBtn.disabled = true;
+  setSettingsFeedback('Saving & sending test notification…');
+  try {
+    await saveSettingsPayload();
+    await apiFetch('/api/test-alert', { method: 'POST' });
+    await loadState(true);
+    setSettingsFeedback('Test notification sent! Check your ntfy app.');
+  } catch (err) {
+    setSettingsFeedback('');
+    showError(err instanceof Error ? err.message : 'Test notification failed');
+  } finally {
+    el.testAlertBtn.disabled = false;
+  }
+});
+
+el.parkSelect.addEventListener('change', (e) => {
+  loadRidesForPark(e.target.value);
+});
+
+el.addRideForm.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const rideId = el.rideSelect.value;
+  const parkId = el.parkSelect.value;
+  if (!rideId) return;
+
+  const rides = parkRidesCache.get(parkId) || [];
+  const selectedRide = rides.find((r) => r.id === rideId);
+  if (!selectedRide) return;
+
+  el.addRideBtn.disabled = true;
+  try {
+    const state = await apiFetch('/api/rides', {
+      method: 'POST',
+      body: JSON.stringify({
+        id: selectedRide.id,
+        name: selectedRide.name,
+        parkId,
+        alertEnabled: false,
+        thresholdMinutes: 45,
+      }),
+    });
+    applyState(state, false);
+  } catch (err) {
+    showError(err instanceof Error ? err.message : 'Failed to add ride');
+  }
+});
+
+el.refreshAllBtn.addEventListener('click', async () => {
+  el.refreshAllBtn.disabled = true;
+  try {
+    const state = await apiFetch('/api/refresh', { method: 'POST' });
+    applyState(state, false);
+    secondsLeft = state.pollIntervalSeconds || 60;
+    el.countdown.textContent = `Next check in ${secondsLeft}s`;
+  } catch (err) {
+    showError(err instanceof Error ? err.message : 'Refresh failed');
+  } finally {
+    el.refreshAllBtn.disabled = false;
+  }
+});
+
+setInterval(() => {
+  if (isLoadingState) return;
+  const remaining = computeSecondsRemaining();
+  secondsLeft = remaining;
+  if (remaining > 0) {
+    el.countdown.textContent = `Next check in ${remaining}s`;
+  } else {
+    el.countdown.textContent = sseConnected ? 'Updating…' : 'Checking…';
+    const nowMs = Date.now();
+    if (!sseConnected && nowMs - lastFallbackPollMs >= 15000) {
+      lastFallbackPollMs = nowMs;
+      loadState(false);
+    }
+  }
+}, 1000);
+
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') {
+    loadState(false);
+    if (!eventSource || eventSource.readyState === EventSource.CLOSED) {
+      connectSSE();
+    }
+  }
+});
+
+document.addEventListener('DOMContentLoaded', () => {
+  loadState(true);
+  loadRidesForPark(el.parkSelect.value);
+  connectSSE();
+});
+
+function switchTab(tab) {
+  activeTab = tab;
+  const isLive = tab === 'live';
+  const isHistory = tab === 'history';
+  const isNotifications = tab === 'notifications';
+
+  el.tabPanelLive.classList.toggle('is-active', isLive);
+  el.tabPanelHistory.classList.toggle('is-active', isHistory);
+  el.tabPanelNotifications.classList.toggle('is-active', isNotifications);
+
+  el.tabBtnLive.parentElement.classList.toggle('cds--tabs__nav-item--selected', isLive);
+  el.tabBtnHistory.parentElement.classList.toggle('cds--tabs__nav-item--selected', isHistory);
+  el.tabBtnNotifications.parentElement.classList.toggle('cds--tabs__nav-item--selected', isNotifications);
+
+  el.tabBtnLive.setAttribute('aria-selected', String(isLive));
+  el.tabBtnHistory.setAttribute('aria-selected', String(isHistory));
+  el.tabBtnNotifications.setAttribute('aria-selected', String(isNotifications));
+
+  if (isHistory) {
+    populateHistoryRideSelect();
+    loadHistory();
+  }
+}
+
+function populateHistoryRideSelect() {
+  const signature = JSON.stringify(
+    currentState.trackedRides.map((r) => [r.id, r.name, r.parkName])
+  );
+  if (signature === lastHistorySelectSignature) return;
+  lastHistorySelectSignature = signature;
+
+  const previous = el.historyRideSelect.value;
+  el.historyRideSelect.innerHTML = '';
+  if (currentState.trackedRides.length === 0) {
+    const opt = document.createElement('option');
+    opt.value = '';
+    opt.textContent = 'No tracked rides';
+    el.historyRideSelect.appendChild(opt);
+    el.historyRideSelect.disabled = true;
+    return;
+  }
+  el.historyRideSelect.disabled = false;
+  for (const ride of currentState.trackedRides) {
+    const opt = document.createElement('option');
+    opt.value = ride.id;
+    opt.textContent = `${ride.name} (${ride.parkName})`;
+    if (ride.id === previous) opt.selected = true;
+    el.historyRideSelect.appendChild(opt);
+  }
+}
+
+function destroyChart(key) {
+  if (chartInstances[key]) {
+    try {
+      chartInstances[key].destroy();
+    } catch (_) {}
+    chartInstances[key] = null;
+  }
+}
+
+function renderOperatingWindows(windows) {
+  el.operatingWindows.innerHTML = '';
+  for (const w of windows || []) {
+    const tag = document.createElement('span');
+    const type = w.type || 'Operating';
+    let tagClass = 'cds--tag--blue';
+    if (type === 'Early Entry') tagClass = 'cds--tag--purple';
+    else if (type === 'Extended Evening') tagClass = 'cds--tag--teal';
+    tag.className = `cds--tag ${tagClass}`;
+    const label = document.createElement('span');
+    label.className = 'cds--tag__label';
+    label.textContent = `${type}: ${formatTime(w.startTime)} – ${formatTime(w.endTime)}`;
+    tag.appendChild(label);
+    el.operatingWindows.appendChild(tag);
+  }
+}
+
+function createChartMount(container, key) {
+  destroyChart(key);
+  const mount = document.createElement('div');
+  mount.className = 'chart-mount';
+  container.replaceChildren(mount);
+  return mount;
+}
+
+function renderEmptyChart(container, key, message) {
+  destroyChart(key);
+  const p = document.createElement('p');
+  p.className = 'chart-empty';
+  p.textContent = message;
+  container.replaceChildren(p);
+}
+
+function formatChartDate(dateStr, weekdayStyle = 'short') {
+  if (!dateStr) return '';
+  const d = new Date(`${dateStr}T12:00:00`);
+  if (Number.isNaN(d.getTime())) return dateStr;
+  const weekday = d.toLocaleDateString('en-US', { weekday: weekdayStyle });
+  const monthDay = d.toLocaleDateString('en-US', { month: 'numeric', day: 'numeric' });
+  return `${weekday} ${monthDay}`;
+}
+
+function renderWeatherSummary(summary) {
+  el.weatherSummary.innerHTML = '';
+  if (!summary) return;
+
+  const dryText = typeof summary.avgWaitDry === 'number' ? `${summary.avgWaitDry} min` : '--';
+  let rainText = 'No rain';
+  if (typeof summary.avgWaitRain === 'number') {
+    const diff =
+      typeof summary.avgWaitDry === 'number'
+        ? Math.round((summary.avgWaitRain - summary.avgWaitDry) * 10) / 10
+        : null;
+    const diffStr = diff === null ? '' : ` (${diff >= 0 ? '+' : ''}${diff})`;
+    rainText = `${summary.avgWaitRain} min${diffStr}`;
+  } else if (summary.rainSamples > 0) {
+    rainText = '--';
+  }
+
+  const tempText =
+    typeof summary.tempMin === 'number' && typeof summary.tempMax === 'number'
+      ? `${summary.tempMin}°F – ${summary.tempMax}°F`
+      : '--';
+
+  const downText = `${summary.downDuringRainMinutes ?? 0} min`;
+
+  const stats = [
+    { label: 'Avg Wait (Dry)', value: dryText },
+    { label: 'Avg Wait (Rain / Storm)', value: rainText },
+    { label: 'Temp Range', value: tempText },
+    { label: 'DOWN During Rain', value: downText },
+  ];
+
+  for (const s of stats) {
+    const card = document.createElement('div');
+    card.className = 'weather-stat';
+    const lbl = document.createElement('p');
+    lbl.className = 'weather-stat-label';
+    lbl.textContent = s.label;
+    const val = document.createElement('p');
+    val.className = 'weather-stat-value';
+    val.textContent = s.value;
+    card.append(lbl, val);
+    el.weatherSummary.appendChild(card);
+  }
+}
+
+function renderHistoryCharts(payload) {
+  lastHistoryPayload = payload;
+  const theme = getCarbonTheme();
+  const dayLabel = payload.day === 'yesterday' ? 'Yesterday' : 'Today';
+  el.dailyChartTitle.textContent = `${payload.rideName} — ${dayLabel} (${payload.targetDate})`;
+  renderOperatingWindows(payload.operatingHours);
+  renderWeatherSummary(payload.weatherSummary);
+
+  // 1. Daily Combo Chart (Wait Time + Temperature + Rain/Storm)
+  const hasWaits = payload.dailySeries && payload.dailySeries.length > 0;
+  const weatherPts = (payload.weatherSeries || []).filter((w) => typeof w.tempF === 'number');
+  const hasWeather = weatherPts.length > 0;
+
+  if (!hasWaits && !hasWeather) {
+    renderEmptyChart(el.chartDaily, 'daily', 'No OPERATING open-hours samples recorded for this day yet.');
+  } else {
+    const mount = createChartMount(el.chartDaily, 'daily');
+    const waitData = (payload.dailySeries || []).map((pt) => ({
+      group: pt.operatingType || 'Operating',
+      date: pt.time,
+      value: pt.waitMinutes,
+    }));
+    const tempData = weatherPts.map((w) => ({
+      group: 'Temperature (°F)',
+      date: w.time,
+      value: w.tempF,
+    }));
+    const rainData = (payload.weatherSeries || [])
+      .filter((w) => w.isRain)
+      .map((w) => ({
+        group: 'Rain / Storm',
+        date: w.time,
+        value: 15,
+      }));
+
+    const comboData = [...waitData, ...tempData, ...rainData];
+
+    if (hasWeather) {
+      const comboTypes = [
+        {
+          type: 'line',
+          correspondingDatasets: ['Early Entry', 'Operating', 'Extended Evening'],
+        },
+        {
+          type: 'line',
+          options: { points: { enabled: false }, curve: 'curveMonotoneX' },
+          correspondingDatasets: ['Temperature (°F)'],
+        },
+      ];
+      if (rainData.length > 0) {
+        comboTypes.push({
+          type: 'simple-bar',
+          correspondingDatasets: ['Rain / Storm'],
+        });
+      }
+
+      chartInstances.daily = new Charts.ComboChart(mount, {
+        data: comboData,
+        options: {
+          theme,
+          height: '360px',
+          axes: {
+            bottom: { mapsTo: 'date', scaleType: 'time' },
+            left: {
+              mapsTo: 'value',
+              title: 'Wait (min)',
+              scaleType: 'linear',
+              correspondingDatasets: ['Early Entry', 'Operating', 'Extended Evening', 'Rain / Storm'],
+            },
+            right: {
+              mapsTo: 'value',
+              title: 'Temp (°F)',
+              scaleType: 'linear',
+              correspondingDatasets: ['Temperature (°F)'],
+            },
+          },
+          comboChartTypes: comboTypes,
+          color: {
+            scale: {
+              'Early Entry': '#8a3ffc',
+              Operating: '#0f62fe',
+              'Extended Evening': '#009d9a',
+              'Temperature (°F)': '#ff832b',
+              'Rain / Storm': '#4589ff',
+            },
+          },
+          curve: 'curveMonotoneX',
+          points: { radius: 3 },
+        },
+      });
+    } else {
+      chartInstances.daily = new Charts.LineChart(mount, {
+        data: waitData,
+        options: {
+          theme,
+          height: '360px',
+          axes: {
+            bottom: { mapsTo: 'date', scaleType: 'time' },
+            left: { mapsTo: 'value', title: 'Wait (min)', scaleType: 'linear' },
+          },
+          color: {
+            scale: {
+              'Early Entry': '#8a3ffc',
+              Operating: '#0f62fe',
+              'Extended Evening': '#009d9a',
+            },
+          },
+          curve: 'curveMonotoneX',
+          points: { radius: 3 },
+        },
+      });
+    }
+  }
+
+  // 2. Weekly Grouped Bar Chart
+  if (!payload.weeklyAverages || payload.weeklyAverages.length === 0) {
+    renderEmptyChart(el.chartWeekly, 'weekly', 'No 7-day history recorded yet.');
+  } else {
+    const mount = createChartMount(el.chartWeekly, 'weekly');
+    const periods = ['Morning', 'Afternoon', 'Evening'];
+    const lookup = new Map(
+      payload.weeklyAverages.map((item) => [`${item.date}|${item.period}`, item.avgWait])
+    );
+    const dates = [...new Set(payload.weeklyAverages.map((item) => item.date))].sort();
+    const weeklyData = [];
+    for (const date of dates) {
+      const label = formatChartDate(date, 'long');
+      for (const period of periods) {
+        weeklyData.push({
+          group: period,
+          key: label,
+          value: lookup.get(`${date}|${period}`) ?? null,
+        });
+      }
+    }
+    chartInstances.weekly = new Charts.GroupedBarChart(mount, {
+      data: weeklyData,
+      options: {
+        theme,
+        height: '340px',
+        axes: {
+          bottom: { mapsTo: 'key', scaleType: 'labels' },
+          left: { mapsTo: 'value', title: 'Avg Wait (min)' },
+        },
+        legend: { order: periods },
+      },
+    });
+  }
+
+  // 3. Monthly Daily Average Bar Chart
+  if (!payload.monthlyAverages || payload.monthlyAverages.length === 0) {
+    renderEmptyChart(el.chartMonthly, 'monthly', 'No 30-day history recorded yet.');
+  } else {
+    const mount = createChartMount(el.chartMonthly, 'monthly');
+    const monthlyData = [...payload.monthlyAverages]
+      .sort((a, b) => a.date.localeCompare(b.date))
+      .map((item) => ({
+        group: 'Daily Average',
+        key: formatChartDate(item.date, 'short'),
+        value: item.avgWait,
+      }));
+    chartInstances.monthly = new Charts.SimpleBarChart(mount, {
+      data: monthlyData,
+      options: {
+        theme,
+        height: '340px',
+        axes: {
+          bottom: { mapsTo: 'key', scaleType: 'labels' },
+          left: { mapsTo: 'value', title: 'Avg Wait (min)' },
+        },
+        legend: { enabled: false },
+      },
+    });
+  }
+}
+
+async function loadHistory() {
+  const rideId = el.historyRideSelect.value;
+  if (!rideId) {
+    el.chartDaily.innerHTML = '<p class="chart-empty">Add a ride on the Live Tracker tab to view history.</p>';
+    el.chartWeekly.innerHTML = '';
+    el.chartMonthly.innerHTML = '';
+    return;
+  }
+  try {
+    const payload = await apiFetch(`/api/history/${rideId}?day=${historyDay}`);
+    lastHistoryLoadedPollAt = currentState.lastPollAt;
+    renderHistoryCharts(payload);
+  } catch (err) {
+    showError(err instanceof Error ? err.message : 'Unable to load history');
+  }
+}
+
+el.tabBtnLive.addEventListener('click', () => switchTab('live'));
+el.tabBtnHistory.addEventListener('click', () => switchTab('history'));
+el.tabBtnNotifications.addEventListener('click', () => switchTab('notifications'));
+el.historyRideSelect.addEventListener('change', () => loadHistory());
+
+el.dayTodayBtn.addEventListener('click', () => {
+  historyDay = 'today';
+  el.dayTodayBtn.className = 'cds--btn cds--btn--primary cds--btn--sm';
+  el.dayYesterdayBtn.className = 'cds--btn cds--btn--secondary cds--btn--sm';
+  loadHistory();
+});
+
+el.dayYesterdayBtn.addEventListener('click', () => {
+  historyDay = 'yesterday';
+  el.dayYesterdayBtn.className = 'cds--btn cds--btn--primary cds--btn--sm';
+  el.dayTodayBtn.className = 'cds--btn cds--btn--secondary cds--btn--sm';
+  loadHistory();
+});
+
+function syncThemeControls() {
+  const prefs = window.__wdwTheme.load();
+  el.themeDesktopSelect.value = prefs.desktopTheme;
+  el.themeMobileSelect.value = prefs.mobileMode;
+  el.themeColorSelect.value = prefs.colorMode;
+}
+
+function updateThemePrefs() {
+  const prefs = {
+    desktopTheme: el.themeDesktopSelect.value,
+    mobileMode: el.themeMobileSelect.value,
+    colorMode: el.themeColorSelect.value,
+  };
+  try {
+    localStorage.setItem(window.__wdwTheme.storageKey, JSON.stringify(prefs));
+  } catch (_) {}
+  window.__wdwTheme.apply(prefs);
+  if (activeTab === 'history' && lastHistoryPayload) {
+    renderHistoryCharts(lastHistoryPayload);
+  }
+}
+
+syncThemeControls();
+el.themeDesktopSelect.addEventListener('change', updateThemePrefs);
+el.themeMobileSelect.addEventListener('change', updateThemePrefs);
+el.themeColorSelect.addEventListener('change', updateThemePrefs);
+
+el.toggleAddRideBtn.addEventListener('click', () => {
+  const isOpen = el.addRideSection.classList.toggle('is-open');
+  el.toggleAddRideBtn.setAttribute('aria-expanded', String(isOpen));
+  el.toggleAddRideBtn.textContent = isOpen ? 'Hide' : '+ Add';
+});
+
+window.__wdwTheme.mqDark.addEventListener('change', () => {
+  window.__wdwTheme.apply(window.__wdwTheme.load());
+  if (activeTab === 'history' && lastHistoryPayload) {
+    renderHistoryCharts(lastHistoryPayload);
+  }
+});
+
+window.__wdwTheme.mqMobile.addEventListener('change', () => {
+  window.__wdwTheme.apply(window.__wdwTheme.load());
+});

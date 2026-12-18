@@ -9,7 +9,8 @@ from typing import Any
 import httpx
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.middleware.gzip import GZipMiddleware
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.responses import FileResponse, RedirectResponse, Response, StreamingResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from history_db import (
@@ -21,7 +22,28 @@ from history_db import (
     record_weather,
 )
 
+BASE_DIR = Path(__file__).parent
+STATIC_DIR = BASE_DIR / "static"
+VENDOR_DIR = STATIC_DIR / "vendor"
+
 API_BASE = "https://api.themeparks.wiki/v1/entity"
+CARBON_STYLES_VERSION = "1.118.0"
+CARBON_CHARTS_VERSION = "1.27.27"
+
+VENDOR_ASSETS: dict[str, tuple[str, str]] = {
+    "carbon-styles.min.css": (
+        f"https://cdn.jsdelivr.net/npm/@carbon/styles@{CARBON_STYLES_VERSION}/css/styles.min.css",
+        "text/css",
+    ),
+    "carbon-charts.min.css": (
+        f"https://cdn.jsdelivr.net/npm/@carbon/charts@{CARBON_CHARTS_VERSION}/dist/styles.min.css",
+        "text/css",
+    ),
+    "carbon-charts.umd.js": (
+        f"https://cdn.jsdelivr.net/npm/@carbon/charts@{CARBON_CHARTS_VERSION}/dist/umd/bundle.umd.js",
+        "application/javascript",
+    ),
+}
 OPEN_METEO_URL = "https://api.open-meteo.com/v1/forecast"
 WDW_LAT = 28.3852
 WDW_LON = -81.5639
@@ -527,10 +549,29 @@ class SelectiveGZipMiddleware:
 app = FastAPI(title="WDW Ride Wait Time Tracker", lifespan=lifespan)
 app.add_middleware(SelectiveGZipMiddleware, minimum_size=1000)
 
+if STATIC_DIR.exists():
+    app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+
 
 @app.get("/")
 async def serve_index() -> FileResponse:
-    return FileResponse(Path(__file__).parent / "index.html")
+    return FileResponse(BASE_DIR / "index.html")
+
+
+@app.get("/vendor/{asset_name}")
+async def serve_vendor_asset(asset_name: str) -> Response:
+    spec = VENDOR_ASSETS.get(asset_name)
+    if not spec:
+        raise HTTPException(status_code=404, detail="Unknown vendor asset")
+    cdn_url, media_type = spec
+    local_file = VENDOR_DIR / asset_name
+    if local_file.exists():
+        return FileResponse(
+            local_file,
+            media_type=media_type,
+            headers={"Cache-Control": "public, max-age=31536000, immutable"},
+        )
+    return RedirectResponse(url=cdn_url, status_code=302)
 
 
 @app.get("/api/state")

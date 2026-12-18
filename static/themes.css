@@ -1,0 +1,340 @@
+/* =========================================================
+   Custom Desktop Themes (shared structure via --ed-* tokens)
+   ========================================================= */
+body[data-theme]:not([data-theme="carbon"]) {
+  --ed-radius: 16px;
+  --ed-border-w: 1px;
+  --ed-accent-text: #ffffff;
+}
+
+body[data-theme="editorial"] {
+  --ed-bg: #faf8f5;
+  --ed-surface: #ffffff;
+  --ed-surface-2: #f3f0ea;
+  --ed-border: #e7e2d8;
+  --ed-text: #1c1917;
+  --ed-muted: #78716c;
+  --ed-accent: #1d4ed8;
+  --ed-shadow: 0 4px 20px -4px rgba(28, 25, 23, 0.08);
+}
+
+body[data-theme="editorial"].cds--g100 {
+  --ed-bg: #141312;
+  --ed-surface: #1e1d1b;
+  --ed-surface-2: #282623;
+  --ed-border: #383530;
+  --ed-text: #f5f5f4;
+  --ed-muted: #a8a29e;
+  --ed-accent: #60a5fa;
+  --ed-shadow: 0 8px 24px -6px rgba(0, 0, 0, 0.45);
+}
+
+/* 7. Taylor Swift x Disney */
+body[data-theme="swift"] {
+  --ed-bg: #fdf7ff;
+  --ed-surface: rgba(255, 255, 255, 0.88);
+  --ed-surface-2: #f7ecfc;
+  --ed-border: #e9d5ff;
+  --ed-text: #2e1065;
+  --ed-muted: #7e569e;
+  --ed-accent: #c026d3;
+  --ed-radius: 20px;
+  --ed-border-w: 1.5px;
+  --ed-shadow: 0 8px 28px -6px rgba(192, 38, 211, 0.14);
+  background-image:
+    radial-gradient(circle at 12% 18%, rgba(244, 114, 182, 0.18), transparent 42%),
+    radial-gradient(circle at 88% 20%, rgba(167, 139, 250, 0.20), transparent 40%),
+    radial-gradient(circle at 50% 90%, rgba(251, 191, 36, 0.12), transparent 45%);
+}
+
+body[data-theme="swift"].cds--g100 {
+  --ed-bg: #160c24;
+  --ed-surface: rgba(34, 20, 56, 0.88);
+  --ed-surface-2: #2d1b4e;
+  --ed-border: rgba(233, 213, 255, 0.25);
+  --ed-text: #faf5ff;
+  --ed-muted: #d8b4fe;
+  --ed-accent: #e879f9;
+  --ed-shadow: 0 8px 28px -6px rgba(0, 0, 0, 0.5);
+}
+
+/* 8. Grogu */
+body[data-theme="grogu"] {
+  --ed-bg: #161b18;
+  --ed-surface: #202722;
+  --ed-surface-2: #2a322c;
+  --ed-border: #4a5d4e;
+  --ed-text: #efe9df;
+  --ed-muted: #a3b1a6;
+  --ed-accent: #7bae7f;
+  --ed-accent-text: #0f1411;
+  --ed-radius: 20px;
+  --ed-border-w: 1.5px;
+  --ed-shadow: 0 8px 24px -6px rgba(0, 0, 0, 0.45);
+  background-image:
+    radial-gradient(circle at 80% 15%, rgba(123, 174, 127, 0.14), transparent 40%),
+    radial-gradient(circle at 15% 85%, rgba(214, 195, 165, 0.10), transparent 40%);
+}
+
+/* 11. Kawaii Disney */
+body[data-theme="kawaii"] {
+  --ed-bg: #fff5f8;
+  --ed-surface: #ffffff;
+  --ed-surface-2: #eff6ff;
+  --ed-border: #f9a8d4;
+  --ed-text: #3b2854;
+  --ed-muted: #7c6a99;
+  --ed-accent: #f472b6;
+  --ed-radius: 24px;
+  --ed-border-w: 2px;
+  --ed-shadow: 0 5px 0px #fbcfe8;
+  background-image:
+    radial-gradient(circle at 18% 20%, rgba(147, 197, 253, 0.22), transparent 35%),
+    radial-gradient(circle at 85% 75%, rgba(167, 243, 208, 0.22), transparent 35%);
+}
+
+body[data-theme="kawaii"].cds--g100 {
+  --ed-bg: #23172b;
+  --ed-surface: #2f203b;
+  --ed-surface-2: #3b2849;
+  --ed-border: #f472b6;
+  --ed-text: #fdf2f8;
+  --ed-muted: #f9a8d4;
+  --ed-accent: #f472b6;
+  --ed-shadow: 0 5px 0px rgba(244, 114, 182, 0.35);
+}
+
+/* 14. EPCOT: Future Blueprint */
+body[data-theme="epcot-blueprint"] {
+  --ed-bg: #0a2463;
+  --ed-surface: rgba(14, 44, 114, 0.88);
+  --ed-surface-2: rgba(10, 31, 84, 0.92);
+  --ed-border: rgba(147, 197, 253, 0.40);
+  --ed-text: #f8fafc;
+  --ed-muted: #93c5fd;
+  --ed-accent: #facc15;
+  --ed-accent-text: #0a2463;
+  --ed-radius: 4px;
+  --ed-border-w: 1px;
+  --ed-shadow: none;
+  font-family: var(--cds-font-mono);
+  background-image:
+    linear-gradient(rgba(147, 197, 253, 0.10) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(147, 197, 253, 0.10) 1px, transparent 1px);
+  background-size: 24px 24px;
+}
+
+/* 15. EPCOT: Monorail Coral */
+body[data-theme="epcot-monorail"] {
+  --ed-bg: #eceff4;
+  --ed-surface: #ffffff;
+  --ed-surface-2: #e2e8f0;
+  --ed-border: #cbd5e1;
+  --ed-text: #1e293b;
+  --ed-muted: #64748b;
+  --ed-accent: #e11d48;
+  --ed-radius: 18px;
+  --ed-border-w: 1px;
+  --ed-shadow: 0 6px 20px -4px rgba(30, 41, 59, 0.08);
+}
+
+body[data-theme="epcot-monorail"].cds--g100 {
+  --ed-bg: #11161f;
+  --ed-surface: #1b2230;
+  --ed-surface-2: #242d3d;
+  --ed-border: #334155;
+  --ed-text: #f1f5f9;
+  --ed-muted: #94a3b8;
+  --ed-accent: #fb7185;
+  --ed-shadow: 0 8px 24px -6px rgba(0, 0, 0, 0.45);
+}
+
+body[data-theme]:not([data-theme="carbon"]) {
+  background-color: var(--ed-bg);
+  color: var(--ed-text);
+}
+
+body[data-theme]:not([data-theme="carbon"]) .cds--header {
+  background-color: var(--ed-surface);
+  border-bottom: 1px solid var(--ed-border);
+  color: var(--ed-text);
+}
+
+body[data-theme]:not([data-theme="carbon"]) .cds--header__name,
+body[data-theme]:not([data-theme="carbon"]) .header-countdown,
+body[data-theme]:not([data-theme="carbon"]) .cds--label,
+body[data-theme]:not([data-theme="carbon"]) .section-subtitle,
+body[data-theme]:not([data-theme="carbon"]) .meta-label,
+body[data-theme]:not([data-theme="carbon"]) .alert-meta,
+body[data-theme]:not([data-theme="carbon"]) .weather-stat-label,
+body[data-theme]:not([data-theme="carbon"]) .park-label {
+  color: var(--ed-muted);
+}
+
+body[data-theme]:not([data-theme="carbon"]) .cds--header__name,
+body[data-theme]:not([data-theme="carbon"]) .header-countdown {
+  color: var(--ed-text);
+}
+
+body[data-theme]:not([data-theme="carbon"]) .cds--tile {
+  background-color: var(--ed-surface);
+  border: var(--ed-border-w) solid var(--ed-border);
+  border-radius: var(--ed-radius);
+  box-shadow: var(--ed-shadow);
+  backdrop-filter: blur(10px);
+}
+
+body[data-theme]:not([data-theme="carbon"]) .cds--btn {
+  padding: 0.5rem 1rem;
+  min-height: 2.25rem;
+  border-radius: calc(var(--ed-radius) - 4px);
+}
+
+body[data-theme]:not([data-theme="carbon"]) .cds--btn--sm {
+  padding: 0.375rem 0.75rem;
+  min-height: 2rem;
+}
+
+body[data-theme]:not([data-theme="carbon"]) .cds--btn--primary {
+  background-color: var(--ed-accent);
+  color: var(--ed-accent-text);
+  border-radius: calc(var(--ed-radius) - 4px);
+}
+
+body[data-theme]:not([data-theme="carbon"]) .cds--btn--secondary,
+body[data-theme]:not([data-theme="carbon"]) .cds--btn--tertiary {
+  border-radius: calc(var(--ed-radius) - 4px);
+}
+
+body[data-theme]:not([data-theme="carbon"]) .cds--btn--danger-ghost,
+body.is-pocket .cds--btn--danger-ghost {
+  background-color: transparent;
+  border: 1px solid transparent;
+  color: #dc2626;
+  padding: 0.3125rem 0.625rem;
+  min-height: 0;
+  height: auto;
+  border-radius: 8px;
+  font-weight: 500;
+}
+
+body[data-theme]:not([data-theme="carbon"]) .cds--btn--danger-ghost:hover,
+body.is-pocket .cds--btn--danger-ghost:hover {
+  background-color: rgba(239, 68, 68, 0.10);
+  color: #b91c1c;
+}
+
+body[data-theme]:not([data-theme="carbon"]).cds--g100 .cds--btn--danger-ghost,
+body[data-theme="grogu"] .cds--btn--danger-ghost,
+body[data-theme="epcot-blueprint"] .cds--btn--danger-ghost,
+body.is-pocket.cds--g100 .cds--btn--danger-ghost {
+  color: #f87171;
+}
+
+body[data-theme]:not([data-theme="carbon"]).cds--g100 .cds--btn--danger-ghost:hover,
+body[data-theme="grogu"] .cds--btn--danger-ghost:hover,
+body[data-theme="epcot-blueprint"] .cds--btn--danger-ghost:hover,
+body.is-pocket.cds--g100 .cds--btn--danger-ghost:hover {
+  background-color: rgba(248, 113, 113, 0.14);
+  color: #fca5a5;
+}
+
+body[data-theme]:not([data-theme="carbon"]) .cds--tabs__nav-link {
+  color: var(--ed-muted);
+}
+
+body[data-theme]:not([data-theme="carbon"]) .cds--tabs__nav-item--selected .cds--tabs__nav-link {
+  color: var(--ed-text);
+  border-bottom-color: var(--ed-accent);
+}
+
+body[data-theme]:not([data-theme="carbon"]) .cds--select-input,
+body[data-theme]:not([data-theme="carbon"]) .cds--text-input,
+body[data-theme]:not([data-theme="carbon"]) .threshold-input {
+  background-color: var(--ed-surface-2);
+  border-radius: calc(var(--ed-radius) - 4px);
+  border: 1px solid var(--ed-border);
+  color: var(--ed-text);
+}
+
+body[data-theme]:not([data-theme="carbon"]) .alert-box,
+body[data-theme]:not([data-theme="carbon"]) .weather-stat {
+  background-color: var(--ed-surface-2);
+  border-color: var(--ed-border);
+  border-radius: calc(var(--ed-radius) - 4px);
+}
+
+body[data-theme="editorial"] .wait-card {
+  border-top-width: 4px;
+}
+body[data-theme="grogu"] .wait-card {
+  border-top: 3px solid #d6c3a5;
+}
+body[data-theme="epcot-monorail"] .wait-card {
+  border-top: 4px solid #e11d48;
+}
+
+body[data-theme="editorial"] .wait-card[data-park="Magic Kingdom"] { border-top-color: #1d4ed8; }
+body[data-theme="editorial"] .wait-card[data-park="EPCOT"] { border-top-color: #6d28d9; }
+body[data-theme="editorial"] .wait-card[data-park="Hollywood Studios"] { border-top-color: #b45309; }
+body[data-theme="editorial"] .wait-card[data-park="Animal Kingdom"] { border-top-color: #047857; }
+
+body[data-theme="editorial"] .wait-card[data-park="Magic Kingdom"] .park-label { color: #1d4ed8; font-weight: 600; }
+body[data-theme="editorial"] .wait-card[data-park="EPCOT"] .park-label { color: #6d28d9; font-weight: 600; }
+body[data-theme="editorial"] .wait-card[data-park="Hollywood Studios"] .park-label { color: #b45309; font-weight: 600; }
+body[data-theme="editorial"] .wait-card[data-park="Animal Kingdom"] .park-label { color: #047857; font-weight: 600; }
+
+body[data-theme="editorial"].cds--g100 .wait-card .park-label {
+  color: var(--ed-muted);
+}
+
+body[data-theme]:not([data-theme="carbon"]) .wait-display {
+  padding: 0.75rem 1rem;
+  border-radius: calc(var(--ed-radius) - 4px);
+  border: 1px solid var(--ed-border);
+  background-color: var(--ed-surface-2);
+}
+
+body[data-theme]:not([data-theme="carbon"]) .wait-card[data-wait-tone="short"] .wait-display {
+  background-color: rgba(16, 185, 129, 0.12);
+  border-color: rgba(16, 185, 129, 0.35);
+}
+body[data-theme]:not([data-theme="carbon"]) .wait-card[data-wait-tone="short"] .wait-number {
+  color: #047857;
+}
+body[data-theme]:not([data-theme="carbon"]).cds--g100 .wait-card[data-wait-tone="short"] .wait-number,
+body[data-theme="grogu"] .wait-card[data-wait-tone="short"] .wait-number,
+body[data-theme="epcot-blueprint"] .wait-card[data-wait-tone="short"] .wait-number {
+  color: #86efac;
+}
+
+body[data-theme]:not([data-theme="carbon"]) .wait-card[data-wait-tone="moderate"] .wait-display {
+  background-color: rgba(245, 158, 11, 0.12);
+  border-color: rgba(245, 158, 11, 0.35);
+}
+body[data-theme]:not([data-theme="carbon"]) .wait-card[data-wait-tone="moderate"] .wait-number {
+  color: #b45309;
+}
+body[data-theme]:not([data-theme="carbon"]).cds--g100 .wait-card[data-wait-tone="moderate"] .wait-number,
+body[data-theme="grogu"] .wait-card[data-wait-tone="moderate"] .wait-number,
+body[data-theme="epcot-blueprint"] .wait-card[data-wait-tone="moderate"] .wait-number {
+  color: #fcd34d;
+}
+
+body[data-theme]:not([data-theme="carbon"]) .wait-card[data-wait-tone="busy"] .wait-display,
+body[data-theme]:not([data-theme="carbon"]) .wait-card[data-wait-tone="down"] .wait-display {
+  background-color: rgba(239, 68, 68, 0.10);
+  border-color: rgba(239, 68, 68, 0.30);
+}
+body[data-theme]:not([data-theme="carbon"]) .wait-card[data-wait-tone="busy"] .wait-number,
+body[data-theme]:not([data-theme="carbon"]) .wait-card[data-wait-tone="down"] .wait-number {
+  color: #b91c1c;
+}
+body[data-theme]:not([data-theme="carbon"]).cds--g100 .wait-card[data-wait-tone="busy"] .wait-number,
+body[data-theme]:not([data-theme="carbon"]).cds--g100 .wait-card[data-wait-tone="down"] .wait-number,
+body[data-theme="grogu"] .wait-card[data-wait-tone="busy"] .wait-number,
+body[data-theme="grogu"] .wait-card[data-wait-tone="down"] .wait-number,
+body[data-theme="epcot-blueprint"] .wait-card[data-wait-tone="busy"] .wait-number,
+body[data-theme="epcot-blueprint"] .wait-card[data-wait-tone="down"] .wait-number {
+  color: #fca5a5;
+}
