@@ -338,3 +338,17 @@ body[data-theme="epcot-blueprint"] .wait-card[data-wait-tone="busy"] .wait-numbe
 body[data-theme="epcot-blueprint"] .wait-card[data-wait-tone="down"] .wait-number {
   color: #fca5a5;
 }
+
+body[data-theme]:not([data-theme="carbon"]) .qr-share-box {
+  background-color: var(--ed-surface-2);
+  border-color: var(--ed-border);
+  border-radius: calc(var(--ed-radius) - 4px);
+}
+
+body[data-theme]:not([data-theme="carbon"]) .qr-uri-text {
+  color: var(--ed-muted);
+}
+
+body[data-theme]:not([data-theme="carbon"]) .kiosk-clock {
+  color: var(--ed-text);
+}

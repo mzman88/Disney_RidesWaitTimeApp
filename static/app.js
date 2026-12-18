@@ -56,6 +56,9 @@ const el = {
   toggleAddRideBtn: document.getElementById('toggle-add-ride-btn'),
   securitySection: document.getElementById('security-section'),
   logoutBtn: document.getElementById('logout-btn'),
+  kioskClock: document.getElementById('kiosk-clock'),
+  qrCodeFrame: document.getElementById('qr-code-frame'),
+  qrUriText: document.getElementById('qr-uri-text'),
 };
 
 let activeTab = 'live';
@@ -131,11 +134,38 @@ async function apiFetch(url, options = {}) {
   }
 }
 
+function buildNtfyUri(server, topic) {
+  const cleanTopic = (topic || '').trim().replace(/^\/+/, '');
+  if (!cleanTopic) return '';
+  let host = (server || 'https://ntfy.sh').trim().replace(/^https?:\/\//i, '').replace(/\/+$/, '');
+  if (!host) host = 'ntfy.sh';
+  return `ntfy://${host}/${cleanTopic}`;
+}
+
+function renderNtfyQRCode() {
+  if (!el.qrCodeFrame || !el.qrUriText) return;
+  const uri = buildNtfyUri(el.ntfyServer.value, el.ntfyTopic.value);
+  if (!uri) {
+    el.qrCodeFrame.innerHTML = '<span class="qr-placeholder">Enter an ntfy topic to generate a QR code.</span>';
+    el.qrUriText.textContent = '';
+    return;
+  }
+  el.qrUriText.textContent = uri;
+  if (window.WDWQR && typeof window.WDWQR.renderSVG === 'function') {
+    try {
+      el.qrCodeFrame.innerHTML = window.WDWQR.renderSVG(uri);
+    } catch (_) {
+      el.qrCodeFrame.innerHTML = '<span class="qr-placeholder">Topic is too long for QR code.</span>';
+    }
+  }
+}
+
 function populateSettingsForm(settings) {
   el.notificationsEnabled.checked = settings.notificationsEnabled !== false;
   el.ntfyTopic.value = settings.ntfyTopic || '';
   el.ntfyServer.value = settings.ntfyServer || 'https://ntfy.sh';
   el.cooldownMinutes.value = String(settings.cooldownMinutes || 45);
+  renderNtfyQRCode();
 }
 
 function applyState(state, syncSettingsForm = false) {
@@ -587,8 +617,12 @@ el.generateTopicBtn.addEventListener('click', () => {
   }
   const randomHex = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
   el.ntfyTopic.value = `wdw-trip-${randomHex}`;
+  renderNtfyQRCode();
   setSettingsFeedback('Generated a new topic — click Save settings to apply.');
 });
+
+el.ntfyTopic.addEventListener('input', renderNtfyQRCode);
+el.ntfyServer.addEventListener('input', renderNtfyQRCode);
 
 async function saveSettingsPayload() {
   await apiFetch('/api/settings', {
@@ -696,7 +730,18 @@ el.refreshAllBtn.addEventListener('click', async () => {
   }
 });
 
+function updateKioskClock() {
+  if (window.__wdwTheme && window.__wdwTheme.isKiosk && el.kioskClock) {
+    el.kioskClock.textContent = new Date().toLocaleTimeString([], {
+      hour: 'numeric',
+      minute: '2-digit',
+      second: '2-digit',
+    });
+  }
+}
+
 setInterval(() => {
+  updateKioskClock();
   if (isLoadingState) return;
   const remaining = computeSecondsRemaining();
   secondsLeft = remaining;
@@ -726,6 +771,7 @@ window.addEventListener('pagehide', disconnectSSE);
 window.addEventListener('beforeunload', disconnectSSE);
 
 document.addEventListener('DOMContentLoaded', () => {
+  updateKioskClock();
   loadState(true);
   loadRidesForPark(el.parkSelect.value);
   connectSSE();

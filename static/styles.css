@@ -683,3 +683,118 @@ body.is-pocket .card-actions .cds--btn--danger-ghost {
   font-weight: 600;
   margin: 0;
 }
+
+/* Settings QR Code Sharing */
+.settings-notify-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 14.5rem;
+  gap: 1.5rem;
+  align-items: start;
+}
+
+@media (max-width: 56rem) {
+  .settings-notify-layout {
+    grid-template-columns: 1fr;
+  }
+}
+
+.qr-share-box {
+  padding: 1rem;
+  border: 1px solid var(--cds-border-subtle-01, #e0e0e0);
+  background-color: var(--cds-layer-02, #ffffff);
+  border-radius: 10px;
+  text-align: center;
+}
+
+.qr-share-title {
+  font-size: 0.8125rem;
+  font-weight: 600;
+  margin: 0 0 0.5rem;
+}
+
+.qr-code-frame {
+  width: 11rem;
+  height: 11rem;
+  margin: 0 auto 0.5rem;
+  padding: 0.375rem;
+  background: #ffffff;
+  border-radius: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.qr-code-frame svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.qr-placeholder {
+  font-size: 0.75rem;
+  color: #525252;
+  padding: 0.75rem;
+}
+
+.qr-uri-text {
+  font-family: var(--cds-font-mono);
+  font-size: 0.6875rem;
+  color: var(--cds-text-secondary, #525252);
+  word-break: break-all;
+  margin: 0;
+}
+
+/* Kiosk Mode (?mode=kiosk) */
+.kiosk-clock {
+  display: none;
+  font-family: var(--cds-font-mono);
+  font-size: 1rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.kiosk-exit-link {
+  display: none;
+}
+
+body.is-kiosk .kiosk-clock,
+body.is-kiosk .kiosk-exit-link {
+  display: inline-flex;
+  align-items: center;
+}
+
+body.is-kiosk .tabs-bar,
+body.is-kiosk #add-ride-section,
+body.is-kiosk .alert-box,
+body.is-kiosk .card-actions,
+body.is-kiosk #refresh-all-btn,
+body.is-kiosk .app-footer {
+  display: none !important;
+}
+
+body.is-kiosk .app-main {
+  max-width: 100%;
+  padding: 4.5rem 2rem 2rem;
+}
+
+body.is-kiosk .dashboard-grid {
+  grid-template-columns: repeat(auto-fill, minmax(24rem, 1fr));
+  gap: 1.5rem;
+}
+
+body.is-kiosk .wait-card {
+  padding: 1.75rem;
+}
+
+body.is-kiosk .ride-title {
+  font-size: 1.6rem;
+  font-weight: 600;
+}
+
+body.is-kiosk .wait-number {
+  font-size: 4.5rem;
+}
+
+body.is-kiosk .wait-unit {
+  font-size: 1.5rem;
+}

@@ -13,14 +13,13 @@
     rel="stylesheet"
     href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;600&family=IBM+Plex+Sans:wght@400;600&display=swap"
   />
-  <link
   <link rel="stylesheet" href="/vendor/carbon-styles.min.css" />
   <link rel="stylesheet" href="/vendor/carbon-charts.min.css" />
   <link rel="stylesheet" href="/static/styles.css" />
   <link rel="stylesheet" href="/static/themes.css" />
   <script src="/vendor/carbon-charts.umd.js" defer></script>
+  <script src="/static/qr.js" defer></script>
   <script src="/static/app.js" defer></script>
-</head>
 </head>
 <body class="cds--g10">
   <script>
@@ -28,6 +27,7 @@
       const THEME_STORAGE_KEY = 'wdw_theme_prefs';
       const mqDark = window.matchMedia('(prefers-color-scheme: dark)');
       const mqMobile = window.matchMedia('(max-width: 40rem)');
+      const isKiosk = new URLSearchParams(window.location.search).get('mode') === 'kiosk';
 
       const ALLOWED_THEMES = ['carbon', 'editorial', 'swift', 'grogu', 'kawaii', 'epcot-blueprint', 'epcot-monorail'];
 
@@ -50,16 +50,18 @@
         const forceDark = prefs.desktopTheme === 'grogu' || prefs.desktopTheme === 'epcot-blueprint';
         const isDark =
           forceDark || prefs.colorMode === 'dark' || (prefs.colorMode === 'auto' && mqDark.matches);
-        const isPocket = prefs.mobileMode === 'auto' && mqMobile.matches;
+        const isPocket = !isKiosk && prefs.mobileMode === 'auto' && mqMobile.matches;
 
         document.body.classList.toggle('cds--g100', isDark);
         document.body.classList.toggle('cds--g10', !isDark);
         document.body.dataset.theme = prefs.desktopTheme;
         document.body.classList.toggle('is-pocket', isPocket);
+        document.body.classList.toggle('is-kiosk', isKiosk);
       }
 
       window.__wdwTheme = {
         storageKey: THEME_STORAGE_KEY,
+        isKiosk,
         load: loadThemePrefs,
         apply: applyThemePrefs,
         mqDark,
@@ -74,10 +76,14 @@
       <span class="cds--header__name--prefix">WDW</span>&nbsp;<span class="hide-on-mobile">Ride </span>Wait<span class="hide-on-mobile"> Time</span> Tracker
     </a>
     <div class="header-controls">
+      <span id="kiosk-clock" class="kiosk-clock"></span>
       <span id="countdown" class="header-countdown">Next check in 60s</span>
       <button id="refresh-all-btn" type="button" class="cds--btn cds--btn--primary cds--btn--sm">
         Refresh all
       </button>
+      <a id="kiosk-exit-link" href="/" class="cds--btn cds--btn--secondary cds--btn--sm kiosk-exit-link">
+        Exit Kiosk
+      </a>
     </div>
   </header>
 
@@ -237,62 +243,72 @@
           </div>
         </div>
 
-        <form id="settings-form">
-          <div class="cds--form-item" style="margin-bottom: 1rem;">
-            <label class="alert-toggle-label">
-              <input id="notifications-enabled" type="checkbox" checked />
-              <span>Enable all trip notifications (uncheck between trips to pause alerts without losing ride settings)</span>
-            </label>
-          </div>
-          <div class="settings-grid">
-            <div class="cds--form-item cds--text-input-wrapper">
-              <label for="ntfy-topic" class="cds--label">ntfy Topic</label>
-              <div class="topic-row">
+        <div class="settings-notify-layout">
+          <form id="settings-form">
+            <div class="cds--form-item" style="margin-bottom: 1rem;">
+              <label class="alert-toggle-label">
+                <input id="notifications-enabled" type="checkbox" checked />
+                <span>Enable all trip notifications (uncheck between trips to pause alerts without losing ride settings)</span>
+              </label>
+            </div>
+            <div class="settings-grid">
+              <div class="cds--form-item cds--text-input-wrapper">
+                <label for="ntfy-topic" class="cds--label">ntfy Topic</label>
+                <div class="topic-row">
+                  <input
+                    id="ntfy-topic"
+                    type="text"
+                    class="cds--text-input"
+                    placeholder="e.g. wdw-trip-8f3a2c"
+                  />
+                  <button id="generate-topic-btn" type="button" class="cds--btn cds--btn--secondary cds--btn--sm">
+                    Random
+                  </button>
+                </div>
+              </div>
+
+              <div class="cds--form-item cds--text-input-wrapper">
+                <label for="ntfy-server" class="cds--label">ntfy Server URL</label>
                 <input
-                  id="ntfy-topic"
-                  type="text"
+                  id="ntfy-server"
+                  type="url"
                   class="cds--text-input"
-                  placeholder="e.g. wdw-trip-8f3a2c"
+                  placeholder="https://ntfy.sh"
                 />
-                <button id="generate-topic-btn" type="button" class="cds--btn cds--btn--secondary cds--btn--sm">
-                  Random
-                </button>
+              </div>
+
+              <div class="cds--form-item cds--text-input-wrapper">
+                <label for="cooldown-minutes" class="cds--label">Cooldown (min)</label>
+                <input
+                  id="cooldown-minutes"
+                  type="number"
+                  min="1"
+                  max="1440"
+                  class="cds--text-input"
+                  value="45"
+                />
               </div>
             </div>
 
-            <div class="cds--form-item cds--text-input-wrapper">
-              <label for="ntfy-server" class="cds--label">ntfy Server URL</label>
-              <input
-                id="ntfy-server"
-                type="url"
-                class="cds--text-input"
-                placeholder="https://ntfy.sh"
-              />
+            <div class="settings-actions">
+              <button id="save-settings-btn" type="submit" class="cds--btn cds--btn--primary cds--btn--sm">
+                Save settings
+              </button>
+              <button id="test-alert-btn" type="button" class="cds--btn cds--btn--tertiary cds--btn--sm">
+                Send test notification
+              </button>
+              <span id="settings-feedback" class="status-feedback"></span>
             </div>
+          </form>
 
-            <div class="cds--form-item cds--text-input-wrapper">
-              <label for="cooldown-minutes" class="cds--label">Cooldown (min)</label>
-              <input
-                id="cooldown-minutes"
-                type="number"
-                min="1"
-                max="1440"
-                class="cds--text-input"
-                value="45"
-              />
+          <aside class="qr-share-box" aria-label="Family sharing QR code">
+            <p class="qr-share-title">Scan with ntfy App</p>
+            <div id="qr-code-frame" class="qr-code-frame">
+              <span class="qr-placeholder">Enter an ntfy topic to generate a QR code.</span>
             </div>
-          </div>
-
-          <div class="settings-actions">
-            <button id="save-settings-btn" type="submit" class="cds--btn cds--btn--primary cds--btn--sm">
-              Save settings
-            </button>
-            <button id="test-alert-btn" type="button" class="cds--btn cds--btn--tertiary cds--btn--sm">
-              Send test notification
-            </button>
-            <span id="settings-feedback" class="status-feedback"></span>
-          </div>
-        </form>
+            <p id="qr-uri-text" class="qr-uri-text"></p>
+          </aside>
+        </div>
       </section>
 
       <section class="cds--tile section-tile" aria-label="Theme settings">
@@ -303,6 +319,9 @@
               Switch themes on the fly. Preferences are saved per device in your browser.
             </p>
           </div>
+          <a href="/?mode=kiosk" class="cds--btn cds--btn--secondary cds--btn--sm">
+            Open Kiosk Mode
+          </a>
         </div>
 
         <div class="theme-settings-grid">
@@ -379,6 +398,8 @@
     <a href="https://www.themeparks.wiki" target="_blank" rel="noopener noreferrer">
       Powered by ThemeParks.wiki
     </a>
+    &nbsp;·&nbsp;
+    <a href="/?mode=kiosk">Kiosk Mode</a>
   </footer>
 
 </body>
