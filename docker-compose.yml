@@ -3,7 +3,6 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
-    container_name: wdw-wait-tracker
     restart: unless-stopped
     ports:
       - "${APP_PORT:-8765}:8000"
