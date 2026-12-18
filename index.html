@@ -182,28 +182,35 @@
             </div>
           </div>
 
-          <div class="day-toggle-group" role="group" aria-label="Select day for detailed chart">
+          <div class="day-toggle-group" role="group" aria-label="Select date for detailed chart">
             <button id="day-today-btn" type="button" class="cds--btn cds--btn--primary cds--btn--sm">
               Today
             </button>
             <button id="day-yesterday-btn" type="button" class="cds--btn cds--btn--secondary cds--btn--sm">
               Yesterday
             </button>
+            <input id="history-date-input" type="date" class="history-date-input" aria-label="Pick archive date" />
           </div>
         </div>
         <div class="history-export-row">
-          <button id="export-ride-csv-btn" type="button" class="cds--btn cds--btn--tertiary cds--btn--sm">
-            Export Ride CSV
-          </button>
-          <button id="export-ride-json-btn" type="button" class="cds--btn cds--btn--tertiary cds--btn--sm">
-            Export Ride JSON
-          </button>
-          <button id="export-all-csv-btn" type="button" class="cds--btn cds--btn--secondary cds--btn--sm">
-            All Trip CSV
-          </button>
-          <button id="export-all-json-btn" type="button" class="cds--btn cds--btn--secondary cds--btn--sm">
-            All Trip JSON
-          </button>
+          <label class="alert-toggle-label">
+            <input id="typical-overlay-toggle" type="checkbox" checked />
+            <span id="typical-overlay-label">Overlay Typical Day curve</span>
+          </label>
+          <div class="export-btn-group">
+            <button id="export-ride-csv-btn" type="button" class="cds--btn cds--btn--tertiary cds--btn--sm">
+              Export Ride CSV
+            </button>
+            <button id="export-ride-json-btn" type="button" class="cds--btn cds--btn--tertiary cds--btn--sm">
+              Export Ride JSON
+            </button>
+            <button id="export-all-csv-btn" type="button" class="cds--btn cds--btn--secondary cds--btn--sm">
+              All Trip CSV
+            </button>
+            <button id="export-all-json-btn" type="button" class="cds--btn cds--btn--secondary cds--btn--sm">
+              All Trip JSON
+            </button>
+          </div>
         </div>
         <div id="operating-windows" class="operating-windows"></div>
       </section>
@@ -219,6 +226,19 @@
         </div>
         <div id="weather-summary" class="weather-summary-grid"></div>
         <div id="chart-daily" class="chart-container"></div>
+      </section>
+
+      <section class="cds--tile chart-tile">
+        <div class="section-header">
+          <div>
+            <h3 class="section-title">Best Time to Ride — 7-Day × Hour Heatmap</h3>
+            <p class="section-subtitle">
+              Average wait time by day of week and hour across your 90-day archive.
+            </p>
+          </div>
+        </div>
+        <div id="heatmap-best-windows" class="heatmap-best-windows"></div>
+        <div id="heatmap-container"></div>
       </section>
 
       <section class="cds--tile chart-tile">

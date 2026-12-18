@@ -863,3 +863,87 @@ body.is-pocket .toast-container {
 .toast-undo-btn:hover {
   background-color: #0353e9;
 }
+
+/* Date Picker & Typical Overlay Toolbar */
+.day-toggle-group {
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.history-date-input {
+  height: 2rem;
+  padding: 0 0.5rem;
+  font-family: var(--cds-font-mono);
+  font-size: 0.8125rem;
+  border: 1px solid var(--cds-border-strong-01, #8d8d8d);
+  background-color: var(--cds-field-01, #f4f4f4);
+  color: var(--cds-text-primary, #161616);
+}
+
+.history-export-row {
+  justify-content: space-between;
+}
+
+.export-btn-group {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+/* Best Time to Ride Heatmap */
+.heatmap-best-windows {
+  display: flex;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+  margin-bottom: 1rem;
+}
+
+.heatmap-best-windows .cds--tag,
+.heatmap-best-windows .cds--tag__label {
+  max-inline-size: none;
+  overflow: visible;
+  text-overflow: clip;
+  white-space: nowrap;
+}
+
+.heatmap-scroll {
+  overflow-x: auto;
+  padding-bottom: 0.25rem;
+}
+
+.heatmap-table {
+  border-collapse: separate;
+  border-spacing: 3px;
+  width: 100%;
+  min-width: 34rem;
+  font-family: var(--cds-font-mono);
+  font-size: 0.75rem;
+}
+
+.heatmap-table th {
+  font-weight: 600;
+  color: var(--cds-text-secondary, #525252);
+  padding: 0.25rem 0.375rem;
+  text-align: center;
+  white-space: nowrap;
+}
+
+.heatmap-table th.heatmap-day-col {
+  text-align: left;
+  width: 3rem;
+}
+
+.heatmap-cell {
+  text-align: center;
+  padding: 0.45rem 0.25rem;
+  border-radius: 4px;
+  font-weight: 600;
+  min-width: 2.5rem;
+  cursor: default;
+}
+
+.heatmap-cell.is-empty {
+  background-color: rgba(148, 163, 184, 0.12);
+  color: transparent;
+}

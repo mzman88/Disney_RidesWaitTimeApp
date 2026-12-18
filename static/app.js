@@ -10,6 +10,7 @@ const THEME_CHART_PALETTES = {
     'Early Entry': '#8a3ffc',
     Operating: '#0f62fe',
     'Extended Evening': '#009d9a',
+    typical: '#8d8d8d',
     temp: '#ff832b',
     rain: '#4589ff',
     weekly: ['#4589ff', '#0f62fe', '#8a3ffc'],
@@ -19,6 +20,7 @@ const THEME_CHART_PALETTES = {
     'Early Entry': '#7c3aed',
     Operating: '#1d4ed8',
     'Extended Evening': '#047857',
+    typical: '#78716c',
     temp: '#d97706',
     rain: '#3b82f6',
     weekly: ['#60a5fa', '#1d4ed8', '#7c3aed'],
@@ -28,6 +30,7 @@ const THEME_CHART_PALETTES = {
     'Early Entry': '#a855f7',
     Operating: '#c026d3',
     'Extended Evening': '#ec4899',
+    typical: '#a78bfa',
     temp: '#f59e0b',
     rain: '#818cf8',
     weekly: ['#f472b6', '#c026d3', '#8b5cf6'],
@@ -37,6 +40,7 @@ const THEME_CHART_PALETTES = {
     'Early Entry': '#d6c3a5',
     Operating: '#7bae7f',
     'Extended Evening': '#4ade80',
+    typical: '#9ca3af',
     temp: '#f59e0b',
     rain: '#60a5fa',
     weekly: ['#86efac', '#7bae7f', '#d6c3a5'],
@@ -46,6 +50,7 @@ const THEME_CHART_PALETTES = {
     'Early Entry': '#a78bfa',
     Operating: '#f472b6',
     'Extended Evening': '#38bdf8',
+    typical: '#94a3b8',
     temp: '#fb923c',
     rain: '#60a5fa',
     weekly: ['#93c5fd', '#f472b6', '#c084fc'],
@@ -55,6 +60,7 @@ const THEME_CHART_PALETTES = {
     'Early Entry': '#67e8f9',
     Operating: '#facc15',
     'Extended Evening': '#93c5fd',
+    typical: '#cbd5e1',
     temp: '#fb923c',
     rain: '#38bdf8',
     weekly: ['#93c5fd', '#facc15', '#67e8f9'],
@@ -64,6 +70,7 @@ const THEME_CHART_PALETTES = {
     'Early Entry': '#6366f1',
     Operating: '#e11d48',
     'Extended Evening': '#0ea5e9',
+    typical: '#64748b',
     temp: '#f97316',
     rain: '#38bdf8',
     weekly: ['#fb7185', '#e11d48', '#6366f1'],
@@ -130,10 +137,17 @@ const el = {
   exportAllCsvBtn: document.getElementById('export-all-csv-btn'),
   exportAllJsonBtn: document.getElementById('export-all-json-btn'),
   toastContainer: document.getElementById('toast-container'),
+  historyDateInput: document.getElementById('history-date-input'),
+  typicalOverlayToggle: document.getElementById('typical-overlay-toggle'),
+  typicalOverlayLabel: document.getElementById('typical-overlay-label'),
+  heatmapBestWindows: document.getElementById('heatmap-best-windows'),
+  heatmapContainer: document.getElementById('heatmap-container'),
 };
 
 let activeTab = 'live';
-let historyDay = 'today';
+let historyDay = 'today'; // 'today' | 'yesterday' | 'custom'
+let historyCustomDate = '';
+let showTypicalOverlay = true;
 let lastHistoryPayload = null;
 let lastDashboardSignature = null;
 let lastHistorySelectSignature = null;
@@ -1059,22 +1073,119 @@ function renderWeatherSummary(summary) {
   }
 }
 
+function renderHeatmap(heatmap) {
+  el.heatmapBestWindows.innerHTML = '';
+  el.heatmapContainer.innerHTML = '';
+
+  if (!heatmap || !heatmap.cells || heatmap.cells.length === 0) {
+    el.heatmapContainer.innerHTML =
+      '<p class="chart-empty">Not enough multi-day open-hours data recorded yet for a heatmap.</p>';
+    return;
+  }
+
+  if (heatmap.bestWindows && heatmap.bestWindows.length > 0) {
+    for (const bw of heatmap.bestWindows) {
+      const tag = document.createElement('span');
+      tag.className = 'cds--tag cds--tag--green';
+      const lbl = document.createElement('span');
+      lbl.className = 'cds--tag__label';
+      lbl.textContent = `Best: ${bw.weekday} ${bw.hourLabel} (${bw.avgWait}m)`;
+      tag.appendChild(lbl);
+      el.heatmapBestWindows.appendChild(tag);
+    }
+  }
+
+  const cellMap = new Map(heatmap.cells.map((c) => [`${c.weekdayIndex}|${c.hour}`, c]));
+  const vals = heatmap.cells.map((c) => c.avgWait);
+  const minW = Math.min(...vals);
+  const maxW = Math.max(...vals);
+  const span = Math.max(10, maxW - minW);
+  const isDark = document.body.classList.contains('cds--g100');
+
+  const scroll = document.createElement('div');
+  scroll.className = 'heatmap-scroll';
+  const table = document.createElement('table');
+  table.className = 'heatmap-table';
+
+  const thead = document.createElement('thead');
+  const headRow = document.createElement('tr');
+  const corner = document.createElement('th');
+  corner.className = 'heatmap-day-col';
+  corner.textContent = 'Day';
+  headRow.appendChild(corner);
+
+  for (const h of heatmap.hours) {
+    const th = document.createElement('th');
+    th.textContent = h.label;
+    headRow.appendChild(th);
+  }
+  thead.appendChild(headRow);
+  table.appendChild(thead);
+
+  const tbody = document.createElement('tbody');
+  heatmap.days.forEach((dayName, wdIdx) => {
+    const tr = document.createElement('tr');
+    const dayTh = document.createElement('th');
+    dayTh.className = 'heatmap-day-col';
+    dayTh.textContent = dayName;
+    tr.appendChild(dayTh);
+
+    for (const h of heatmap.hours) {
+      const td = document.createElement('td');
+      const cell = cellMap.get(`${wdIdx}|${h.hour}`);
+      if (!cell) {
+        td.className = 'heatmap-cell is-empty';
+        td.textContent = '–';
+      } else {
+        td.className = 'heatmap-cell';
+        const ratio = Math.max(0, Math.min(1, (cell.avgWait - minW) / span));
+        const hue = Math.round(145 - ratio * 141);
+        const bgAlpha = isDark ? 0.34 : 0.24;
+        td.style.backgroundColor = `hsla(${hue}, 78%, ${isDark ? 48 : 50}%, ${bgAlpha})`;
+        td.style.color = isDark ? `hsl(${hue}, 90%, 82%)` : `hsl(${hue}, 75%, 24%)`;
+        td.textContent = `${Math.round(cell.avgWait)}`;
+        td.title = `${cell.weekday} ${cell.hourLabel}: avg ${cell.avgWait} min (${cell.samples} samples)`;
+      }
+      tr.appendChild(td);
+    }
+    tbody.appendChild(tr);
+  });
+  table.appendChild(tbody);
+  scroll.appendChild(table);
+  el.heatmapContainer.appendChild(scroll);
+}
+
 function renderHistoryCharts(payload) {
   lastHistoryPayload = payload;
   const theme = getCarbonTheme();
   const palette = getThemePalette();
-  const dayLabel = payload.day === 'yesterday' ? 'Yesterday' : 'Today';
+  const dayLabel =
+    payload.day === 'yesterday' ? 'Yesterday' : payload.day === 'today' ? 'Today' : 'Archive';
   el.dailyChartTitle.textContent = `${payload.rideName} — ${dayLabel} (${payload.targetDate})`;
+
+  if (el.historyDateInput.value !== payload.targetDate) {
+    el.historyDateInput.value = payload.targetDate;
+  }
+  if (payload.availableDates && payload.availableDates.length > 0) {
+    el.historyDateInput.min = payload.availableDates[payload.availableDates.length - 1];
+    el.historyDateInput.max = payload.availableDates[0];
+  }
+
+  const typicalLabel = payload.typicalCurveLabel || '30-Day Typical';
+  el.typicalOverlayLabel.textContent = `Overlay ${typicalLabel} curve`;
+
   renderOperatingWindows(payload.operatingHours);
   renderWeatherSummary(payload.weatherSummary);
+  renderHeatmap(payload.heatmap);
 
-  // 1. Daily Combo Chart (Wait Time + Temperature + Rain/Storm)
+  // 1. Daily Combo Chart (Wait Time + Optional Typical Day + Temperature + Rain/Storm)
   const hasWaits = payload.dailySeries && payload.dailySeries.length > 0;
   const weatherPts = (payload.weatherSeries || []).filter((w) => typeof w.tempF === 'number');
   const hasWeather = weatherPts.length > 0;
+  const typicalPts = showTypicalOverlay ? payload.typicalCurve || [] : [];
 
   if (!hasWaits && !hasWeather) {
-    renderEmptyChart(el.chartDaily, 'daily', 'No OPERATING open-hours samples recorded for this day yet.');
+    renderEmptyChart(el.chartDaily, 'daily', 'No OPERATING open-hours samples recorded for this date yet.');
   } else {
     const mount = createChartMount(el.chartDaily, 'daily');
     const waitData = (payload.dailySeries || []).map((pt) => ({
@@ -1082,6 +1193,24 @@ function renderHistoryCharts(payload) {
       date: pt.time,
       value: pt.waitMinutes,
     }));
+
+    let filteredTypical = typicalPts;
+    if (hasWaits && typicalPts.length > 0) {
+      const minWaitMs = new Date(payload.dailySeries[0].time).getTime() - 30 * 60000;
+      const maxWaitMs =
+        new Date(payload.dailySeries[payload.dailySeries.length - 1].time).getTime() + 30 * 60000;
+      filteredTypical = typicalPts.filter((pt) => {
+        const t = new Date(pt.time).getTime();
+        return t >= minWaitMs && t <= maxWaitMs;
+      });
+    }
+
+    const typicalData = filteredTypical.map((pt) => ({
+      group: typicalLabel,
+      date: pt.time,
+      value: pt.waitMinutes,
+    }));
+
     const tempData = weatherPts.map((w) => ({
       group: 'Temperature (°F)',
       date: w.time,
@@ -1095,7 +1224,10 @@ function renderHistoryCharts(payload) {
         value: 15,
       }));
 
-    const comboData = [...waitData, ...tempData, ...rainData];
+    const waitDatasets = ['Early Entry', 'Operating', 'Extended Evening'];
+    if (typicalData.length > 0) waitDatasets.push(typicalLabel);
+
+    const comboData = [...waitData, ...typicalData, ...tempData, ...rainData];
 
     if (hasWeather) {
       const comboTypes = [
@@ -1109,6 +1241,13 @@ function renderHistoryCharts(payload) {
           correspondingDatasets: ['Temperature (°F)'],
         },
       ];
+      if (typicalData.length > 0) {
+        comboTypes.push({
+          type: 'line',
+          options: { points: { enabled: false }, curve: 'curveMonotoneX' },
+          correspondingDatasets: [typicalLabel],
+        });
+      }
       if (rainData.length > 0) {
         comboTypes.push({
           type: 'simple-bar',
@@ -1127,7 +1266,7 @@ function renderHistoryCharts(payload) {
               mapsTo: 'value',
               title: 'Wait (min)',
               scaleType: 'linear',
-              correspondingDatasets: ['Early Entry', 'Operating', 'Extended Evening', 'Rain / Storm'],
+              correspondingDatasets: [...waitDatasets, 'Rain / Storm'],
             },
             right: {
               mapsTo: 'value',
@@ -1142,6 +1281,7 @@ function renderHistoryCharts(payload) {
               'Early Entry': palette['Early Entry'],
               Operating: palette.Operating,
               'Extended Evening': palette['Extended Evening'],
+              [typicalLabel]: palette.typical,
               'Temperature (°F)': palette.temp,
               'Rain / Storm': palette.rain,
             },
@@ -1152,7 +1292,7 @@ function renderHistoryCharts(payload) {
       });
     } else {
       chartInstances.daily = new Charts.LineChart(mount, {
-        data: waitData,
+        data: [...waitData, ...typicalData],
         options: {
           theme,
           height: '360px',
@@ -1165,6 +1305,7 @@ function renderHistoryCharts(payload) {
               'Early Entry': palette['Early Entry'],
               Operating: palette.Operating,
               'Extended Evening': palette['Extended Evening'],
+              [typicalLabel]: palette.typical,
             },
           },
           curve: 'curveMonotoneX',
@@ -1248,17 +1389,34 @@ async function loadHistory() {
   const rideId = el.historyRideSelect.value;
   if (!rideId) {
     el.chartDaily.innerHTML = '<p class="chart-empty">Add a ride on the Live Tracker tab to view history.</p>';
+    el.heatmapBestWindows.innerHTML = '';
+    el.heatmapContainer.innerHTML = '';
     el.chartWeekly.innerHTML = '';
     el.chartMonthly.innerHTML = '';
     return;
   }
+  const qs =
+    historyDay === 'custom' && historyCustomDate
+      ? `date=${encodeURIComponent(historyCustomDate)}`
+      : `day=${historyDay === 'yesterday' ? 'yesterday' : 'today'}`;
   try {
-    const payload = await apiFetch(`/api/history/${rideId}?day=${historyDay}`);
+    const payload = await apiFetch(`/api/history/${rideId}?${qs}`);
     lastHistoryLoadedPollAt = currentState.lastPollAt;
     renderHistoryCharts(payload);
   } catch (err) {
     showError(err instanceof Error ? err.message : 'Unable to load history');
   }
+}
+
+function updateHistoryDayButtons() {
+  el.dayTodayBtn.className =
+    historyDay === 'today'
+      ? 'cds--btn cds--btn--primary cds--btn--sm'
+      : 'cds--btn cds--btn--secondary cds--btn--sm';
+  el.dayYesterdayBtn.className =
+    historyDay === 'yesterday'
+      ? 'cds--btn cds--btn--primary cds--btn--sm'
+      : 'cds--btn cds--btn--secondary cds--btn--sm';
 }
 
 el.tabBtnLive.addEventListener('click', () => switchTab('live'));
@@ -1268,16 +1426,27 @@ el.historyRideSelect.addEventListener('change', () => loadHistory());
 
 el.dayTodayBtn.addEventListener('click', () => {
   historyDay = 'today';
-  el.dayTodayBtn.className = 'cds--btn cds--btn--primary cds--btn--sm';
-  el.dayYesterdayBtn.className = 'cds--btn cds--btn--secondary cds--btn--sm';
+  updateHistoryDayButtons();
   loadHistory();
 });
 
 el.dayYesterdayBtn.addEventListener('click', () => {
   historyDay = 'yesterday';
-  el.dayYesterdayBtn.className = 'cds--btn cds--btn--primary cds--btn--sm';
-  el.dayTodayBtn.className = 'cds--btn cds--btn--secondary cds--btn--sm';
+  updateHistoryDayButtons();
   loadHistory();
+});
+
+el.historyDateInput.addEventListener('change', () => {
+  if (!el.historyDateInput.value) return;
+  historyDay = 'custom';
+  historyCustomDate = el.historyDateInput.value;
+  updateHistoryDayButtons();
+  loadHistory();
+});
+
+el.typicalOverlayToggle.addEventListener('change', () => {
+  showTypicalOverlay = el.typicalOverlayToggle.checked;
+  if (lastHistoryPayload) renderHistoryCharts(lastHistoryPayload);
 });
 
 function triggerDownload(url) {

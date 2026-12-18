@@ -1018,6 +1018,7 @@ async def refresh_now() -> dict[str, Any]:
 async def get_ride_history(
     ride_id: str,
     day: str = Query(default="today", pattern="^(today|yesterday)$"),
+    date: str | None = Query(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$"),
 ) -> dict[str, Any]:
     async with state_lock:
         ride = next((r for r in app_state["trackedRides"] if r["id"] == ride_id), None)
@@ -1030,6 +1031,7 @@ async def get_ride_history(
         HISTORY_DB,
         ride_id,
         day=day,
+        target_date_override=date,
         poll_interval_seconds=POLL_INTERVAL_SECONDS,
     )
     history["rideName"] = live.get("name") or ride["name"]
@@ -1037,7 +1039,7 @@ async def get_ride_history(
     stored_hours = history.pop("storedOperatingHours", None)
     if stored_hours is not None:
         history["operatingHours"] = stored_hours
-    elif day == "today":
+    elif history.get("isToday"):
         history["operatingHours"] = live.get("operatingHours") or []
     else:
         history["operatingHours"] = []

@@ -4,6 +4,7 @@ import json
 import sqlite3
 import tempfile
 import zipfile
+from collections import defaultdict
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
@@ -11,6 +12,7 @@ from zoneinfo import ZoneInfo
 
 PARK_TZ = ZoneInfo("America/New_York")
 RETENTION_DAYS = 90
+WEEKDAY_NAMES = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
 
 
 def _connect(db_path: Path, row_factory: Any = None) -> sqlite3.Connection:
@@ -285,19 +287,179 @@ def prune_old_history(db_path: Path, days: int = RETENTION_DAYS) -> int:
         return cur.rowcount
 
 
+def _format_hour_label(hour_24: int) -> str:
+    suffix = "AM" if hour_24 < 12 else "PM"
+    hour_12 = hour_24 % 12
+    if hour_12 == 0:
+        hour_12 = 12
+    return f"{hour_12} {suffix}"
+
+
+def _build_typical_curve(
+    conn: sqlite3.Connection,
+    ride_id: str,
+    target_date_str: str,
+    month_start: str,
+) -> tuple[list[dict[str, Any]], str]:
+    """Build a 30-minute bucketed typical wait curve mapped onto target_date's timestamps."""
+    try:
+        target_dt = datetime.strptime(target_date_str, "%Y-%m-%d").date()
+    except ValueError:
+        return [], "30-Day Typical"
+
+    rows = conn.execute(
+        """
+        SELECT recorded_at, wait_minutes, local_date
+        FROM wait_history
+        WHERE ride_id = ?
+          AND local_date >= ?
+          AND local_date != ?
+          AND status = 'OPERATING'
+          AND wait_minutes IS NOT NULL
+          AND operating_type IS NOT NULL
+        """,
+        (ride_id, month_start, target_date_str),
+    ).fetchall()
+
+    if not rows:
+        return [], "30-Day Typical"
+
+    target_weekday = target_dt.weekday()
+    same_weekday_buckets: dict[int, list[int]] = defaultdict(list)
+    all_buckets: dict[int, list[int]] = defaultdict(list)
+    same_weekday_dates: set[str] = set()
+
+    for row in rows:
+        try:
+            dt_local = datetime.fromisoformat(row["recorded_at"]).astimezone(PARK_TZ)
+        except (ValueError, TypeError):
+            continue
+        bucket = dt_local.hour * 2 + (1 if dt_local.minute >= 30 else 0)
+        wait_val = int(row["wait_minutes"])
+        all_buckets[bucket].append(wait_val)
+        if dt_local.weekday() == target_weekday:
+            same_weekday_buckets[bucket].append(wait_val)
+            same_weekday_dates.add(row["local_date"])
+
+    use_same_weekday = len(same_weekday_dates) >= 2 and len(same_weekday_buckets) >= 4
+    chosen = same_weekday_buckets if use_same_weekday else all_buckets
+    label = f"Typical {WEEKDAY_NAMES[target_weekday]}" if use_same_weekday else "30-Day Typical"
+
+    curve: list[dict[str, Any]] = []
+    for bucket in sorted(chosen.keys()):
+        vals = chosen[bucket]
+        if not vals:
+            continue
+        hour = bucket // 2
+        minute = 30 if bucket % 2 == 1 else 0
+        dt_local = datetime(
+            target_dt.year, target_dt.month, target_dt.day, hour, minute, tzinfo=PARK_TZ
+        )
+        curve.append(
+            {
+                "time": dt_local.astimezone(timezone.utc).isoformat(),
+                "waitMinutes": round(sum(vals) / len(vals), 1),
+                "samples": len(vals),
+            }
+        )
+    return curve, label
+
+
+def _build_heatmap(conn: sqlite3.Connection, ride_id: str) -> dict[str, Any]:
+    """Build a 7-day x hour-of-day average wait heatmap from the 90-day archive."""
+    rows = conn.execute(
+        """
+        SELECT local_date, local_hour, wait_minutes
+        FROM wait_history
+        WHERE ride_id = ?
+          AND status = 'OPERATING'
+          AND wait_minutes IS NOT NULL
+          AND operating_type IS NOT NULL
+        """,
+        (ride_id,),
+    ).fetchall()
+
+    if not rows:
+        return {"days": WEEKDAY_NAMES, "hours": [], "cells": [], "bestWindows": []}
+
+    cell_vals: dict[tuple[int, int], list[int]] = defaultdict(list)
+    observed_hours: set[int] = set()
+    date_weekday_cache: dict[str, int] = {}
+
+    for row in rows:
+        d_str = row["local_date"]
+        wd = date_weekday_cache.get(d_str)
+        if wd is None:
+            try:
+                wd = datetime.strptime(d_str, "%Y-%m-%d").weekday()
+                date_weekday_cache[d_str] = wd
+            except ValueError:
+                continue
+        hr = int(row["local_hour"])
+        observed_hours.add(hr)
+        cell_vals[(wd, hr)].append(int(row["wait_minutes"]))
+
+    if not observed_hours:
+        return {"days": WEEKDAY_NAMES, "hours": [], "cells": [], "bestWindows": []}
+
+    hours = list(range(min(observed_hours), max(observed_hours) + 1))
+    cells: list[dict[str, Any]] = []
+    for wd in range(7):
+        for hr in hours:
+            vals = cell_vals.get((wd, hr))
+            if vals:
+                cells.append(
+                    {
+                        "weekdayIndex": wd,
+                        "weekday": WEEKDAY_NAMES[wd],
+                        "hour": hr,
+                        "hourLabel": _format_hour_label(hr),
+                        "avgWait": round(sum(vals) / len(vals), 1),
+                        "samples": len(vals),
+                    }
+                )
+
+    ranked = sorted(
+        [c for c in cells if c["samples"] >= 2],
+        key=lambda c: (c["avgWait"], -c["samples"]),
+    ) or sorted(cells, key=lambda c: c["avgWait"])
+
+    best_windows = [
+        {"weekday": c["weekday"], "hourLabel": c["hourLabel"], "avgWait": c["avgWait"]}
+        for c in ranked[:3]
+    ]
+
+    return {
+        "days": WEEKDAY_NAMES,
+        "hours": [{"hour": h, "label": _format_hour_label(h)} for h in hours],
+        "cells": cells,
+        "bestWindows": best_windows,
+    }
+
+
 def query_ride_history(
     db_path: Path,
     ride_id: str,
     day: str = "today",
+    target_date_override: str | None = None,
     poll_interval_seconds: int = 60,
 ) -> dict[str, Any]:
-    """Return daily open-hours series, 7-day period averages, and 30-day daily averages."""
+    """Return daily open-hours series, typical overlay, heatmap, 7-day & 30-day averages."""
     now_local = datetime.now(PARK_TZ)
-    target_date = (
-        (now_local.date() - timedelta(days=1)).isoformat()
-        if day == "yesterday"
-        else now_local.date().isoformat()
-    )
+    today_str = now_local.date().isoformat()
+    yesterday_str = (now_local.date() - timedelta(days=1)).isoformat()
+
+    if target_date_override:
+        target_date = target_date_override
+        resolved_day = (
+            "today"
+            if target_date == today_str
+            else ("yesterday" if target_date == yesterday_str else "custom")
+        )
+    else:
+        resolved_day = day
+        target_date = yesterday_str if day == "yesterday" else today_str
+
     week_start = (now_local.date() - timedelta(days=6)).isoformat()
     month_start = (now_local.date() - timedelta(days=29)).isoformat()
 
@@ -432,16 +594,40 @@ def query_ride_history(
             except json.JSONDecodeError:
                 stored_operating_hours = None
 
+        # Available dates in archive for this ride
+        avail_rows = conn.execute(
+            """
+            SELECT DISTINCT local_date
+            FROM wait_history
+            WHERE ride_id = ?
+              AND operating_type IS NOT NULL
+            ORDER BY local_date DESC
+            """,
+            (ride_id,),
+        ).fetchall()
+        available_dates = [r["local_date"] for r in avail_rows]
+
+        # Typical day curve & 7x24 heatmap
+        typical_curve, typical_label = _build_typical_curve(
+            conn, ride_id, target_date, month_start
+        )
+        heatmap = _build_heatmap(conn, ride_id)
+
     weather_summary = compute_weather_summary(
         day_all_rows, weather_series, poll_interval_seconds=poll_interval_seconds
     )
 
     return {
         "rideId": ride_id,
-        "day": day,
+        "day": resolved_day,
         "targetDate": target_date,
+        "isToday": target_date == today_str,
+        "availableDates": available_dates,
         "storedOperatingHours": stored_operating_hours,
         "dailySeries": daily_series,
+        "typicalCurve": typical_curve,
+        "typicalCurveLabel": typical_label,
+        "heatmap": heatmap,
         "weeklyAverages": weekly_averages,
         "monthlyAverages": monthly_averages,
         "weatherSeries": weather_series,
