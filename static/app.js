@@ -96,19 +96,32 @@ function setSettingsFeedback(message) {
 }
 
 async function apiFetch(url, options = {}) {
-  const resp = await fetch(url, {
-    headers: { 'Content-Type': 'application/json', ...(options.headers || {}) },
-    ...options,
-  });
-  if (!resp.ok) {
-    let detail = `HTTP ${resp.status}`;
-    try {
-      const errData = await resp.json();
-      if (errData.detail) detail = errData.detail;
-    } catch (_) {}
-    throw new Error(detail);
+  const { timeoutMs = 12000, headers, ...rest } = options;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const resp = await fetch(url, {
+      headers: { 'Content-Type': 'application/json', ...(headers || {}) },
+      signal: controller.signal,
+      ...rest,
+    });
+    if (!resp.ok) {
+      let detail = `HTTP ${resp.status}`;
+      try {
+        const errData = await resp.json();
+        if (errData.detail) detail = errData.detail;
+      } catch (_) {}
+      throw new Error(detail);
+    }
+    return await resp.json();
+  } catch (err) {
+    if (err && err.name === 'AbortError') {
+      throw new Error('Request timed out — check your connection/VPN.');
+    }
+    throw err;
+  } finally {
+    clearTimeout(timer);
   }
-  return resp.json();
 }
 
 function populateSettingsForm(settings) {
@@ -170,15 +183,24 @@ function syncCountdownDisplay() {
   }
 }
 
-function connectSSE() {
-  if (typeof EventSource === 'undefined') {
-    sseConnected = false;
-    return;
+function disconnectSSE() {
+  sseConnected = false;
+  if (sseReconnectTimer) {
+    clearTimeout(sseReconnectTimer);
+    sseReconnectTimer = null;
   }
   if (eventSource) {
     try { eventSource.close(); } catch (_) {}
     eventSource = null;
   }
+}
+
+function connectSSE() {
+  if (typeof EventSource === 'undefined' || document.visibilityState === 'hidden') {
+    sseConnected = false;
+    return;
+  }
+  disconnectSSE();
 
   let firstEventSynced = false;
   const es = new EventSource('/api/events');
@@ -200,10 +222,10 @@ function connectSSE() {
 
   es.onerror = () => {
     sseConnected = false;
-    if (es.readyState === EventSource.CLOSED && !sseReconnectTimer) {
+    if (es.readyState === EventSource.CLOSED && !sseReconnectTimer && document.visibilityState === 'visible') {
       sseReconnectTimer = setTimeout(() => {
         sseReconnectTimer = null;
-        if (navigator.onLine) connectSSE();
+        if (navigator.onLine && document.visibilityState === 'visible') connectSSE();
       }, 5000);
     }
   };
@@ -681,13 +703,17 @@ setInterval(() => {
 }, 1000);
 
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'visible') {
+  if (document.visibilityState === 'hidden') {
+    // Release HTTP/1.1 connection slot while tab is in background
+    disconnectSSE();
+  } else {
     loadState(false);
-    if (!eventSource || eventSource.readyState === EventSource.CLOSED) {
-      connectSSE();
-    }
+    connectSSE();
   }
 });
+
+window.addEventListener('pagehide', disconnectSSE);
+window.addEventListener('beforeunload', disconnectSSE);
 
 document.addEventListener('DOMContentLoaded', () => {
   loadState(true);

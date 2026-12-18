@@ -535,13 +535,13 @@ async def lifespan(_: FastAPI):
 class SelectiveGZipMiddleware:
     """Apply GZip compression while bypassing SSE streams so events flush immediately."""
 
-    def __init__(self, app_asgi: Any, minimum_size: int = 1000) -> None:
-        self.app_asgi = app_asgi
-        self.gzip_app = GZipMiddleware(app_asgi, minimum_size=minimum_size)
+    def __init__(self, app: Any, minimum_size: int = 1000) -> None:
+        self.app = app
+        self.gzip_app = GZipMiddleware(app, minimum_size=minimum_size)
 
     async def __call__(self, scope: dict[str, Any], receive: Any, send: Any) -> None:
         if scope.get("type") == "http" and scope.get("path") == "/api/events":
-            await self.app_asgi(scope, receive, send)
+            await self.app(scope, receive, send)
             return
         await self.gzip_app(scope, receive, send)
 
@@ -585,6 +585,7 @@ async def sse_events(request: Request) -> StreamingResponse:
     sse_subscribers.add(queue)
 
     async def event_stream():
+        idle_ticks = 0
         try:
             initial = await build_state_payload()
             yield f"event: state\ndata: {json.dumps(initial)}\n\n"
@@ -592,11 +593,17 @@ async def sse_events(request: Request) -> StreamingResponse:
                 if await request.is_disconnected():
                     break
                 try:
-                    frame = await asyncio.wait_for(queue.get(), timeout=12.0)
+                    frame = await asyncio.wait_for(queue.get(), timeout=5.0)
+                    idle_ticks = 0
+                    if await request.is_disconnected():
+                        break
                     yield frame
                 except asyncio.TimeoutError:
-                    yield ": keepalive\n\n"
-        except asyncio.CancelledError:
+                    idle_ticks += 1
+                    if idle_ticks >= 3:
+                        idle_ticks = 0
+                        yield ": keepalive\n\n"
+        except (asyncio.CancelledError, ConnectionResetError, BrokenPipeError):
             pass
         finally:
             sse_subscribers.discard(queue)
