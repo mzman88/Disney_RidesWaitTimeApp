@@ -17,6 +17,12 @@ services:
       - APP_PASSWORD=${APP_PASSWORD:-}
     volumes:
       - wdw_tracker_data:/app/data
+    networks:
+      - revproxydocker_default
 
 volumes:
   wdw_tracker_data:
+
+networks:
+  revproxydocker_default:
+    external: true
