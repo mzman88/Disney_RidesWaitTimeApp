@@ -11,6 +11,8 @@ services:
       - POLL_INTERVAL_SECONDS=60
       - COOLDOWN_MINUTES=45
       - NTFY_SERVER=https://ntfy.sh
+      # Set to true to record wait history for every attraction in watched parks
+      - RECORD_ALL_PARK_RIDES=${RECORD_ALL_PARK_RIDES:-false}
     volumes:
       - wdw_tracker_data:/app/data
 

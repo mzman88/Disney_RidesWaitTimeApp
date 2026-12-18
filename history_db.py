@@ -118,9 +118,14 @@ def any_ride_open(
     tracked_rides: list[dict[str, Any]],
     live_data_by_id: dict[str, dict[str, Any]],
     now_utc: datetime | None = None,
+    check_all_live: bool = False,
 ) -> bool:
-    """Return True if at least one tracked ride is currently within park open hours."""
+    """Return True if at least one relevant ride is currently within park open hours."""
     now_local = (now_utc or datetime.now(timezone.utc)).astimezone(PARK_TZ)
+    if check_all_live:
+        for live in live_data_by_id.values():
+            if live.get("entityType") == "ATTRACTION" and detect_operating_type(live, now_local) is not None:
+                return True
     for ride in tracked_rides:
         live = live_data_by_id.get(ride["id"])
         if live and detect_operating_type(live, now_local) is not None:
@@ -133,30 +138,52 @@ def record_samples(
     tracked_rides: list[dict[str, Any]],
     live_data_by_id: dict[str, dict[str, Any]],
     recorded_at_utc: datetime | None = None,
+    record_all_park_rides: bool = False,
+    live_park_by_id: dict[str, str] | None = None,
 ) -> None:
-    """Insert one snapshot row per tracked ride using the latest live data."""
-    if not tracked_rides:
-        return
-
+    """Insert one snapshot row per ride (tracked rides, or all park attractions when enabled)."""
     now_utc = recorded_at_utc or datetime.now(timezone.utc)
     now_local = now_utc.astimezone(PARK_TZ)
     recorded_at_iso = now_utc.isoformat()
     local_date = now_local.date().isoformat()
     local_hour = now_local.hour
 
+    candidates: list[tuple[str, str, dict[str, Any]]] = []
+    seen_ids: set[str] = set()
+
+    for ride in tracked_rides:
+        rid = ride["id"]
+        live = live_data_by_id.get(rid)
+        if live:
+            candidates.append((rid, ride["parkId"], live))
+            seen_ids.add(rid)
+
+    if record_all_park_rides:
+        park_map = live_park_by_id or {}
+        for rid, live in live_data_by_id.items():
+            if rid in seen_ids:
+                continue
+            if live.get("entityType") != "ATTRACTION":
+                continue
+            park_id = park_map.get(rid) or live.get("parkId") or ""
+            if not park_id:
+                continue
+            candidates.append((rid, park_id, live))
+            seen_ids.add(rid)
+
+    if not candidates:
+        return
+
     rows: list[tuple[Any, ...]] = []
     hours_rows: list[tuple[str, str, str, str]] = []
-    for ride in tracked_rides:
-        live = live_data_by_id.get(ride["id"])
-        if not live:
-            continue
-
+    for rid, park_id, live in candidates:
         op_hours = live.get("operatingHours")
         if isinstance(op_hours, list) and op_hours:
-            hours_rows.append((ride["id"], local_date, json.dumps(op_hours), recorded_at_iso))
+            hours_rows.append((rid, local_date, json.dumps(op_hours), recorded_at_iso))
 
         status = live.get("status") or "UNKNOWN"
-        wait_raw = live.get("queue", {}).get("STANDBY", {}).get("waitTime")
+        standby_q = (live.get("queue") or {}).get("STANDBY") or {}
+        wait_raw = standby_q.get("waitTime")
         wait_minutes = int(wait_raw) if isinstance(wait_raw, (int, float)) else None
         operating_type = detect_operating_type(live, now_local)
         if operating_type is None:
@@ -164,8 +191,8 @@ def record_samples(
 
         rows.append(
             (
-                ride["id"],
-                ride["parkId"],
+                rid,
+                park_id,
                 recorded_at_iso,
                 local_date,
                 local_hour,

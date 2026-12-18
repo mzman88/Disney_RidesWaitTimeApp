@@ -1462,6 +1462,10 @@
     let lastHistorySelectSignature = null;
     let lastHistoryLoadedPollAt = null;
     let isLoadingState = false;
+    let sseConnected = false;
+    let eventSource = null;
+    let sseReconnectTimer = null;
+    let lastFallbackPollMs = 0;
     const rideCardMap = new Map();
     const chartInstances = { daily: null, weekly: null, monthly: null };
 
@@ -1545,6 +1549,65 @@
       if (cachedRides) renderRideOptions(cachedRides);
     }
 
+    function computeSecondsRemaining() {
+      const interval = currentState.pollIntervalSeconds || 60;
+      if (!currentState.lastPollAt) return interval;
+      const lastMs = new Date(currentState.lastPollAt).getTime();
+      if (Number.isNaN(lastMs)) return interval;
+      const elapsedSec = Math.floor((Date.now() - lastMs) / 1000);
+      return Math.max(0, interval - elapsedSec);
+    }
+
+    function syncCountdownDisplay() {
+      if (isLoadingState) return;
+      const remaining = computeSecondsRemaining();
+      secondsLeft = remaining;
+      if (remaining > 0) {
+        el.countdown.textContent = `Next check in ${remaining}s`;
+      } else {
+        el.countdown.textContent = sseConnected ? 'Updating…' : 'Checking…';
+      }
+    }
+
+    function connectSSE() {
+      if (typeof EventSource === 'undefined') {
+        sseConnected = false;
+        return;
+      }
+      if (eventSource) {
+        try { eventSource.close(); } catch (_) {}
+        eventSource = null;
+      }
+
+      let firstEventSynced = false;
+      const es = new EventSource('/api/events');
+      eventSource = es;
+
+      es.onopen = () => {
+        sseConnected = true;
+      };
+
+      es.addEventListener('state', (evt) => {
+        try {
+          const state = JSON.parse(evt.data);
+          sseConnected = true;
+          applyState(state, !firstEventSynced);
+          firstEventSynced = true;
+          syncCountdownDisplay();
+        } catch (_) {}
+      });
+
+      es.onerror = () => {
+        sseConnected = false;
+        if (es.readyState === EventSource.CLOSED && !sseReconnectTimer) {
+          sseReconnectTimer = setTimeout(() => {
+            sseReconnectTimer = null;
+            if (navigator.onLine) connectSSE();
+          }, 5000);
+        }
+      };
+    }
+
     async function loadState(syncSettingsForm = false) {
       if (isLoadingState) return;
       isLoadingState = true;
@@ -1552,8 +1615,7 @@
       try {
         const state = await apiFetch('/api/state');
         applyState(state, syncSettingsForm);
-        secondsLeft = state.pollIntervalSeconds || 60;
-        el.countdown.textContent = `Next check in ${secondsLeft}s`;
+        syncCountdownDisplay();
       } catch (err) {
         showError(err instanceof Error ? err.message : 'Unable to load tracker state');
         secondsLeft = Math.min(15, currentState.pollIntervalSeconds || 60);
@@ -2003,18 +2065,33 @@
 
     setInterval(() => {
       if (isLoadingState) return;
-      if (secondsLeft > 1) {
-        secondsLeft -= 1;
-        el.countdown.textContent = `Next check in ${secondsLeft}s`;
+      const remaining = computeSecondsRemaining();
+      secondsLeft = remaining;
+      if (remaining > 0) {
+        el.countdown.textContent = `Next check in ${remaining}s`;
       } else {
-        secondsLeft = 0;
-        loadState(false);
+        el.countdown.textContent = sseConnected ? 'Updating…' : 'Checking…';
+        const nowMs = Date.now();
+        if (!sseConnected && nowMs - lastFallbackPollMs >= 15000) {
+          lastFallbackPollMs = nowMs;
+          loadState(false);
+        }
       }
     }, 1000);
+
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') {
+        loadState(false);
+        if (!eventSource || eventSource.readyState === EventSource.CLOSED) {
+          connectSSE();
+        }
+      }
+    });
 
     document.addEventListener('DOMContentLoaded', () => {
       loadState(true);
       loadRidesForPark(el.parkSelect.value);
+      connectSSE();
     });
 
     function switchTab(tab) {

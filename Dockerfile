@@ -12,7 +12,8 @@ RUN mkdir -p /app/data
 ENV DATA_DIR=/app/data \
     POLL_INTERVAL_SECONDS=60 \
     COOLDOWN_MINUTES=45 \
-    NTFY_SERVER=https://ntfy.sh
+    NTFY_SERVER=https://ntfy.sh \
+    RECORD_ALL_PARK_RIDES=false
 
 EXPOSE 8000
 

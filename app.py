@@ -7,9 +7,9 @@ from pathlib import Path
 from typing import Any
 
 import httpx
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.middleware.gzip import GZipMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
 from history_db import (
@@ -30,6 +30,12 @@ DATA_DIR = Path(os.getenv("DATA_DIR", "/app/data"))
 STATE_FILE = DATA_DIR / "state.json"
 HISTORY_DB = DATA_DIR / "history.db"
 POLL_INTERVAL_SECONDS = int(os.getenv("POLL_INTERVAL_SECONDS", "60"))
+RECORD_ALL_PARK_RIDES = os.getenv("RECORD_ALL_PARK_RIDES", "false").strip().lower() in (
+    "1",
+    "true",
+    "yes",
+    "on",
+)
 
 PARKS = {
     "47f90d2c-e191-4239-a466-5892ef59a88b": "EPCOT",
@@ -85,12 +91,14 @@ poll_lock = asyncio.Lock()
 http_client: httpx.AsyncClient | None = None
 park_rides_cache: dict[str, list[dict[str, Any]]] = {}
 live_data_by_id: dict[str, dict[str, Any]] = {}
+live_park_by_id: dict[str, str] = {}
 last_poll_at: str | None = None
 last_poll_error: str | None = None
 last_history_recorded_at: datetime | None = None
 last_weather_recorded_at: datetime | None = None
 last_pruned_at: datetime | None = None
 app_state: dict[str, Any] = {}
+sse_subscribers: set[asyncio.Queue[str]] = set()
 
 
 def load_state() -> dict[str, Any]:
@@ -330,6 +338,52 @@ async def fetch_and_record_weather(now_utc: datetime) -> None:
         print(f"[weather] Failed to fetch Open-Meteo weather: {exc}")
 
 
+async def build_state_payload() -> dict[str, Any]:
+    async with state_lock:
+        rides_with_live = []
+        for ride in app_state["trackedRides"]:
+            rides_with_live.append(
+                {
+                    **ride,
+                    "parkName": PARKS.get(ride["parkId"], "Walt Disney World"),
+                    "live": live_data_by_id.get(ride["id"]),
+                }
+            )
+        return {
+            "settings": dict(app_state["settings"]),
+            "trackedRides": rides_with_live,
+            "recordAllParkRides": RECORD_ALL_PARK_RIDES,
+            "lastPollAt": last_poll_at,
+            "lastPollError": last_poll_error,
+            "pollIntervalSeconds": POLL_INTERVAL_SECONDS,
+        }
+
+
+async def broadcast_sse() -> None:
+    if not sse_subscribers:
+        return
+    try:
+        payload = await build_state_payload()
+        frame = f"event: state\ndata: {json.dumps(payload)}\n\n"
+    except Exception as exc:
+        print(f"[sse] Failed to build broadcast payload: {exc}")
+        return
+
+    dead: list[asyncio.Queue[str]] = []
+    for queue in list(sse_subscribers):
+        try:
+            if queue.full():
+                try:
+                    queue.get_nowait()
+                except asyncio.QueueEmpty:
+                    pass
+            queue.put_nowait(frame)
+        except Exception:
+            dead.append(queue)
+    for q in dead:
+        sse_subscribers.discard(q)
+
+
 async def _fetch_park_live(park_id: str) -> list[dict[str, Any]]:
     resp = await get_http_client().get(f"{API_BASE}/{park_id}/live")
     resp.raise_for_status()
@@ -346,6 +400,7 @@ async def poll_all_parks() -> None:
         if not unique_parks:
             last_poll_at = utc_now_iso()
             last_poll_error = None
+            await broadcast_sse()
             return
 
         try:
@@ -363,10 +418,14 @@ async def poll_all_parks() -> None:
                     continue
                 succeeded_parks += 1
                 for item in result:
-                    live_data_by_id[item["id"]] = item
+                    item_id = item.get("id")
+                    if item_id:
+                        live_data_by_id[item_id] = item
+                        live_park_by_id[item_id] = park_id
 
             if succeeded_parks == 0:
                 last_poll_error = "; ".join(park_errors) or "All park polls failed"
+                await broadcast_sse()
                 return
 
             last_poll_at = utc_now_iso()
@@ -377,6 +436,7 @@ async def poll_all_parks() -> None:
                 notifications_to_send, state_changed = collect_pending_alerts()
                 rides_snapshot = list(app_state["trackedRides"])
                 live_snapshot = dict(live_data_by_id)
+                park_map_snapshot = dict(live_park_by_id)
 
             await dispatch_alerts(notifications_to_send, state_changed)
 
@@ -385,7 +445,13 @@ async def poll_all_parks() -> None:
                 or (now_utc - last_history_recorded_at).total_seconds() >= 55
             ):
                 await asyncio.to_thread(
-                    record_samples, HISTORY_DB, rides_snapshot, live_snapshot, now_utc
+                    record_samples,
+                    HISTORY_DB,
+                    rides_snapshot,
+                    live_snapshot,
+                    now_utc,
+                    RECORD_ALL_PARK_RIDES,
+                    park_map_snapshot,
                 )
                 last_history_recorded_at = now_utc
 
@@ -396,15 +462,23 @@ async def poll_all_parks() -> None:
                 await asyncio.to_thread(prune_old_history, HISTORY_DB)
                 last_pruned_at = now_utc
 
-            is_open = any_ride_open(rides_snapshot, live_snapshot, now_utc)
+            is_open = any_ride_open(
+                rides_snapshot,
+                live_snapshot,
+                now_utc,
+                check_all_live=RECORD_ALL_PARK_RIDES,
+            )
             if is_open and (
                 last_weather_recorded_at is None
                 or (now_utc - last_weather_recorded_at).total_seconds() >= WEATHER_INTERVAL_SECONDS
             ):
                 await fetch_and_record_weather(now_utc)
                 last_weather_recorded_at = now_utc
+
+            await broadcast_sse()
         except Exception as exc:
             last_poll_error = str(exc)
+            await broadcast_sse()
 
 
 async def background_poller() -> None:
@@ -436,8 +510,22 @@ async def lifespan(_: FastAPI):
             http_client = None
 
 
+class SelectiveGZipMiddleware:
+    """Apply GZip compression while bypassing SSE streams so events flush immediately."""
+
+    def __init__(self, app_asgi: Any, minimum_size: int = 1000) -> None:
+        self.app_asgi = app_asgi
+        self.gzip_app = GZipMiddleware(app_asgi, minimum_size=minimum_size)
+
+    async def __call__(self, scope: dict[str, Any], receive: Any, send: Any) -> None:
+        if scope.get("type") == "http" and scope.get("path") == "/api/events":
+            await self.app_asgi(scope, receive, send)
+            return
+        await self.gzip_app(scope, receive, send)
+
+
 app = FastAPI(title="WDW Ride Wait Time Tracker", lifespan=lifespan)
-app.add_middleware(GZipMiddleware, minimum_size=1000)
+app.add_middleware(SelectiveGZipMiddleware, minimum_size=1000)
 
 
 @app.get("/")
@@ -447,23 +535,40 @@ async def serve_index() -> FileResponse:
 
 @app.get("/api/state")
 async def get_state() -> dict[str, Any]:
-    async with state_lock:
-        rides_with_live = []
-        for ride in app_state["trackedRides"]:
-            rides_with_live.append(
-                {
-                    **ride,
-                    "parkName": PARKS.get(ride["parkId"], "Walt Disney World"),
-                    "live": live_data_by_id.get(ride["id"]),
-                }
-            )
-        return {
-            "settings": app_state["settings"],
-            "trackedRides": rides_with_live,
-            "lastPollAt": last_poll_at,
-            "lastPollError": last_poll_error,
-            "pollIntervalSeconds": POLL_INTERVAL_SECONDS,
-        }
+    return await build_state_payload()
+
+
+@app.get("/api/events")
+async def sse_events(request: Request) -> StreamingResponse:
+    queue: asyncio.Queue[str] = asyncio.Queue(maxsize=4)
+    sse_subscribers.add(queue)
+
+    async def event_stream():
+        try:
+            initial = await build_state_payload()
+            yield f"event: state\ndata: {json.dumps(initial)}\n\n"
+            while True:
+                if await request.is_disconnected():
+                    break
+                try:
+                    frame = await asyncio.wait_for(queue.get(), timeout=12.0)
+                    yield frame
+                except asyncio.TimeoutError:
+                    yield ": keepalive\n\n"
+        except asyncio.CancelledError:
+            pass
+        finally:
+            sse_subscribers.discard(queue)
+
+    return StreamingResponse(
+        event_stream(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )
 
 
 @app.put("/api/settings")
@@ -476,7 +581,9 @@ async def update_settings(payload: SettingsUpdate) -> dict[str, Any]:
             "cooldownMinutes": payload.cooldownMinutes,
         }
         await save_state_async()
-        return {"settings": app_state["settings"]}
+        settings = dict(app_state["settings"])
+    await broadcast_sse()
+    return {"settings": settings}
 
 
 @app.post("/api/test-alert")
@@ -547,15 +654,18 @@ async def add_ride(payload: RideCreate) -> dict[str, Any]:
 
     if payload.id not in live_data_by_id:
         await poll_all_parks()
-    async with state_lock:
-        live_snapshot = dict(live_data_by_id)
-    if payload.id in live_snapshot:
-        await asyncio.to_thread(record_samples, HISTORY_DB, [new_ride], live_snapshot)
+    else:
+        async with state_lock:
+            live_snapshot = dict(live_data_by_id)
+        if payload.id in live_snapshot:
+            await asyncio.to_thread(record_samples, HISTORY_DB, [new_ride], live_snapshot)
+        await broadcast_sse()
     return await get_state()
 
 
 @app.patch("/api/rides/{ride_id}")
 async def update_ride(ride_id: str, payload: RideUpdate) -> dict[str, Any]:
+    updated_ride = None
     async with state_lock:
         for ride in app_state["trackedRides"]:
             if ride["id"] == ride_id:
@@ -566,8 +676,12 @@ async def update_ride(ride_id: str, payload: RideUpdate) -> dict[str, Any]:
                     ride["thresholdMinutes"] = snapped
                     ride["wasBelowThreshold"] = False
                 await save_state_async()
-                return {"ride": ride}
-    raise HTTPException(status_code=404, detail="Tracked ride not found")
+                updated_ride = dict(ride)
+                break
+    if updated_ride is None:
+        raise HTTPException(status_code=404, detail="Tracked ride not found")
+    await broadcast_sse()
+    return {"ride": updated_ride}
 
 
 @app.delete("/api/rides/{ride_id}")
@@ -578,6 +692,7 @@ async def delete_ride(ride_id: str) -> dict[str, Any]:
         if len(app_state["trackedRides"]) == before:
             raise HTTPException(status_code=404, detail="Tracked ride not found")
         await save_state_async()
+    await broadcast_sse()
     return await get_state()
 
 
