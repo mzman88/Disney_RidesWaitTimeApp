@@ -19,6 +19,15 @@ services:
       - wdw_tracker_data:/app/data
     networks:
       - revproxydocker_default
+    labels:
+      - "traefik.enable=true"
+      - "traefik.docker.network=revproxydocker_default"
+      - "traefik.http.routers.wdw-wait-tracker.entrypoints=websecure"
+      - 'traefik.http.routers.wdw-wait-tracker.rule=Host(`${TRAEFIK_HOST:-wdw.mattzuehlke.com}`)'
+      - "traefik.http.routers.wdw-wait-tracker.tls=true"
+      - "traefik.http.routers.wdw-wait-tracker.tls.certresolver=myresolver"
+      - "traefik.http.services.wdw-wait-tracker.loadbalancer.server.port=8000"
+      - "traefik.http.services.wdw-wait-tracker.loadbalancer.responseforwarding.flushinterval=100ms"
 
 volumes:
   wdw_tracker_data:
