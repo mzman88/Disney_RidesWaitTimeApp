@@ -1182,7 +1182,6 @@ document.addEventListener('DOMContentLoaded', () => {
 
 function renderWalkOns(force = false) {
   const data = walkOnSnapshot || currentState.walkOns;
-  const trackedIds = new Set((currentState.trackedRides || []).map((r) => r.id));
 
   if (!data) {
     el.walkonsTabBadge.textContent = '';
@@ -1196,13 +1195,12 @@ function renderWalkOns(force = false) {
       ? allRides
       : allRides.filter((r) => r.parkId === selectedWalkOnPark);
 
-  el.walkonsTabBadge.textContent = allRides.length > 0 ? String(allRides.length) : '';
+  el.walkonsTabBadge.textContent = filtered.length > 0 ? String(filtered.length) : '';
 
   const sig = JSON.stringify({
     selectedWalkOnPark,
     parks: data.parks,
     filtered,
-    tracked: [...trackedIds].sort(),
   });
   if (!force && sig === lastWalkOnsSignature) return;
   lastWalkOnsSignature = sig;
@@ -1270,38 +1268,7 @@ function renderWalkOns(force = false) {
     pill.className = 'walkon-wait-pill';
     pill.textContent = `${ride.waitMinutes} min`;
 
-    const isTracked = trackedIds.has(ride.id);
-    const trackBtn = document.createElement('button');
-    trackBtn.type = 'button';
-    trackBtn.className = isTracked
-      ? 'cds--btn cds--btn--secondary cds--btn--sm'
-      : 'cds--btn cds--btn--primary cds--btn--sm';
-    trackBtn.textContent = isTracked ? 'Tracked ✓' : '+ Track';
-    trackBtn.disabled = isTracked;
-    if (!isTracked) {
-      trackBtn.addEventListener('click', async () => {
-        trackBtn.disabled = true;
-        try {
-          const state = await apiFetch('/api/rides', {
-            method: 'POST',
-            body: JSON.stringify({
-              id: ride.id,
-              name: ride.name,
-              parkId: ride.parkId,
-              alertEnabled: false,
-              thresholdMinutes: 45,
-            }),
-          });
-          applyState(state, false);
-          showToast(`Tracking ${ride.name}`);
-        } catch (err) {
-          trackBtn.disabled = false;
-          showError(err instanceof Error ? err.message : 'Unable to track ride');
-        }
-      });
-    }
-
-    right.append(pill, trackBtn);
+    right.appendChild(pill);
     row.append(info, right);
     el.walkonsList.appendChild(row);
   }
