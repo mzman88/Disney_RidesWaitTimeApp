@@ -157,8 +157,31 @@ const el = {
   historyManualList: document.getElementById('history-manual-list'),
 };
 
+const WALKON_PARK_STORAGE_KEY = 'wdw_walkon_park';
+
+function loadSavedWalkOnPark() {
+  try {
+    const saved = localStorage.getItem(WALKON_PARK_STORAGE_KEY);
+    if (saved && el.walkonsParkPills?.querySelector(`button[data-walkon-park="${saved}"]`)) {
+      return saved;
+    }
+  } catch (_) {}
+  return 'all';
+}
+
+function syncWalkOnParkPills() {
+  if (!el.walkonsParkPills) return;
+  for (const pill of el.walkonsParkPills.querySelectorAll('button[data-walkon-park]')) {
+    const active = pill.dataset.walkonPark === selectedWalkOnPark;
+    pill.className = active
+      ? 'cds--btn cds--btn--primary cds--btn--sm'
+      : 'cds--btn cds--btn--secondary cds--btn--sm';
+  }
+}
+
 let activeTab = 'live';
-let selectedWalkOnPark = 'all';
+let selectedWalkOnPark = loadSavedWalkOnPark();
+syncWalkOnParkPills();
 let walkOnSnapshot = null;
 let lastWalkOnsSignature = null;
 let historyDay = 'today'; // 'today' | 'yesterday' | 'custom'
@@ -1877,12 +1900,10 @@ el.walkonsParkPills.addEventListener('click', (e) => {
   const btn = e.target.closest('button[data-walkon-park]');
   if (!btn) return;
   selectedWalkOnPark = btn.dataset.walkonPark;
-  for (const pill of el.walkonsParkPills.querySelectorAll('button[data-walkon-park]')) {
-    const active = pill.dataset.walkonPark === selectedWalkOnPark;
-    pill.className = active
-      ? 'cds--btn cds--btn--primary cds--btn--sm'
-      : 'cds--btn cds--btn--secondary cds--btn--sm';
-  }
+  try {
+    localStorage.setItem(WALKON_PARK_STORAGE_KEY, selectedWalkOnPark);
+  } catch (_) {}
+  syncWalkOnParkPills();
   renderWalkOns(true);
   ensureWalkOnsLoaded(selectedWalkOnPark);
 });
