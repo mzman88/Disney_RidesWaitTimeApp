@@ -108,11 +108,17 @@ const el = {
   errorBanner: document.getElementById('error-banner'),
   errorMessage: document.getElementById('error-message'),
   tabBtnLive: document.getElementById('tab-btn-live'),
+  tabBtnWalkons: document.getElementById('tab-btn-walkons'),
+  walkonsTabBadge: document.getElementById('walkons-tab-badge'),
   tabBtnHistory: document.getElementById('tab-btn-history'),
   tabBtnNotifications: document.getElementById('tab-btn-notifications'),
   tabPanelLive: document.getElementById('tab-panel-live'),
+  tabPanelWalkons: document.getElementById('tab-panel-walkons'),
   tabPanelHistory: document.getElementById('tab-panel-history'),
   tabPanelNotifications: document.getElementById('tab-panel-notifications'),
+  walkonsParkPills: document.getElementById('walkons-park-pills'),
+  walkonsSubtitle: document.getElementById('walkons-subtitle'),
+  walkonsList: document.getElementById('walkons-list'),
   historyRideSelect: document.getElementById('history-ride-select'),
   dayTodayBtn: document.getElementById('day-today-btn'),
   dayYesterdayBtn: document.getElementById('day-yesterday-btn'),
@@ -149,6 +155,9 @@ const el = {
 };
 
 let activeTab = 'live';
+let selectedWalkOnPark = 'all';
+let walkOnSnapshot = null;
+let lastWalkOnsSignature = null;
 let historyDay = 'today'; // 'today' | 'yesterday' | 'custom'
 let historyCustomDate = '';
 let showTypicalOverlay = true;
@@ -346,6 +355,10 @@ function applyState(state, syncSettingsForm = false) {
     renderDashboard();
   }
   renderTripRecap();
+  if (state.walkOns) {
+    walkOnSnapshot = state.walkOns;
+    renderWalkOns();
+  }
   populateHistoryRideSelect();
   if (
     activeTab === 'history' &&
@@ -1167,25 +1180,176 @@ document.addEventListener('DOMContentLoaded', () => {
   connectSSE();
 });
 
+function renderWalkOns(force = false) {
+  const data = walkOnSnapshot || currentState.walkOns;
+  const trackedIds = new Set((currentState.trackedRides || []).map((r) => r.id));
+
+  if (!data) {
+    el.walkonsTabBadge.textContent = '';
+    el.walkonsList.innerHTML = '<p class="chart-empty">Loading live wait times…</p>';
+    return;
+  }
+
+  const allRides = data.rides || [];
+  const filtered =
+    selectedWalkOnPark === 'all'
+      ? allRides
+      : allRides.filter((r) => r.parkId === selectedWalkOnPark);
+
+  el.walkonsTabBadge.textContent = allRides.length > 0 ? String(allRides.length) : '';
+
+  const sig = JSON.stringify({
+    selectedWalkOnPark,
+    parks: data.parks,
+    filtered,
+    tracked: [...trackedIds].sort(),
+  });
+  if (!force && sig === lastWalkOnsSignature) return;
+  lastWalkOnsSignature = sig;
+
+  const parksMap = data.parks || {};
+  const selectedParkInfo = selectedWalkOnPark === 'all' ? null : parksMap[selectedWalkOnPark];
+  const anyParkOpen = Object.values(parksMap).some((p) => p.isOpen);
+  const anyParkHasData = Object.values(parksMap).some((p) => p.hasData);
+
+  if (selectedParkInfo) {
+    el.walkonsSubtitle.textContent = selectedParkInfo.isOpen
+      ? `${selectedParkInfo.parkName} is open — showing ${filtered.length} walk-on${filtered.length === 1 ? '' : 's'} (≤ 15 min).`
+      : selectedParkInfo.hasData
+        ? `${selectedParkInfo.parkName} is currently closed.`
+        : `Loading ${selectedParkInfo.parkName} live data…`;
+  } else {
+    el.walkonsSubtitle.textContent = anyParkOpen
+      ? `Showing ${filtered.length} walk-on${filtered.length === 1 ? '' : 's'} (≤ 15 min) across open WDW parks.`
+      : anyParkHasData
+        ? 'All parks are currently closed.'
+        : 'Live walk-on rides auto-updating as wait times cross the 15-minute threshold.';
+  }
+
+  el.walkonsList.innerHTML = '';
+
+  if (selectedParkInfo && !selectedParkInfo.hasData) {
+    el.walkonsList.innerHTML = '<p class="chart-empty">Loading park wait times…</p>';
+    return;
+  }
+
+  if ((selectedParkInfo && !selectedParkInfo.isOpen) || (!selectedParkInfo && anyParkHasData && !anyParkOpen)) {
+    const label = selectedParkInfo ? selectedParkInfo.parkName : 'All Walt Disney World parks';
+    el.walkonsList.innerHTML = `<p class="chart-empty">${label} ${selectedParkInfo ? 'is' : 'are'} currently closed. Walk-ons will appear automatically during park open hours.</p>`;
+    return;
+  }
+
+  if (filtered.length === 0) {
+    el.walkonsList.innerHTML = '<p class="chart-empty">No rides are currently ≤ 15 min. This list updates automatically as waits drop.</p>';
+    return;
+  }
+
+  for (const ride of filtered) {
+    const row = document.createElement('div');
+    row.className = 'walkon-row';
+
+    const info = document.createElement('div');
+    info.className = 'walkon-info';
+    const name = document.createElement('p');
+    name.className = 'walkon-name';
+    name.textContent = ride.name;
+
+    const meta = document.createElement('p');
+    meta.className = 'walkon-meta';
+    const parts = [];
+    if (selectedWalkOnPark === 'all') parts.push(ride.parkName);
+    if (typeof ride.singleRiderWait === 'number') parts.push(`Single Rider ${ride.singleRiderWait} min`);
+    if (ride.lastUpdated) parts.push(`Updated ${formatTime(ride.lastUpdated, false)}`);
+    meta.textContent = parts.join(' · ');
+    info.append(name, meta);
+
+    const right = document.createElement('div');
+    right.className = 'walkon-right';
+
+    const pill = document.createElement('span');
+    pill.className = 'walkon-wait-pill';
+    pill.textContent = `${ride.waitMinutes} min`;
+
+    const isTracked = trackedIds.has(ride.id);
+    const trackBtn = document.createElement('button');
+    trackBtn.type = 'button';
+    trackBtn.className = isTracked
+      ? 'cds--btn cds--btn--secondary cds--btn--sm'
+      : 'cds--btn cds--btn--primary cds--btn--sm';
+    trackBtn.textContent = isTracked ? 'Tracked ✓' : '+ Track';
+    trackBtn.disabled = isTracked;
+    if (!isTracked) {
+      trackBtn.addEventListener('click', async () => {
+        trackBtn.disabled = true;
+        try {
+          const state = await apiFetch('/api/rides', {
+            method: 'POST',
+            body: JSON.stringify({
+              id: ride.id,
+              name: ride.name,
+              parkId: ride.parkId,
+              alertEnabled: false,
+              thresholdMinutes: 45,
+            }),
+          });
+          applyState(state, false);
+          showToast(`Tracking ${ride.name}`);
+        } catch (err) {
+          trackBtn.disabled = false;
+          showError(err instanceof Error ? err.message : 'Unable to track ride');
+        }
+      });
+    }
+
+    right.append(pill, trackBtn);
+    row.append(info, right);
+    el.walkonsList.appendChild(row);
+  }
+}
+
+async function ensureWalkOnsLoaded(parkKey) {
+  const parksMap = (walkOnSnapshot || currentState.walkOns || {}).parks || {};
+  const needsFetch =
+    parkKey === 'all'
+      ? Object.values(parksMap).length === 0 || Object.values(parksMap).some((p) => !p.hasData)
+      : !parksMap[parkKey]?.hasData;
+  if (!needsFetch) return;
+
+  try {
+    const qs = parkKey === 'all' ? '' : `?park_id=${encodeURIComponent(parkKey)}`;
+    walkOnSnapshot = await apiFetch(`/api/walk-ons${qs}`);
+    renderWalkOns(true);
+  } catch (err) {
+    showError(err instanceof Error ? err.message : 'Unable to load walk-ons');
+  }
+}
+
 function switchTab(tab) {
   activeTab = tab;
   const isLive = tab === 'live';
+  const isWalkons = tab === 'walkons';
   const isHistory = tab === 'history';
   const isNotifications = tab === 'notifications';
 
   el.tabPanelLive.classList.toggle('is-active', isLive);
+  el.tabPanelWalkons.classList.toggle('is-active', isWalkons);
   el.tabPanelHistory.classList.toggle('is-active', isHistory);
   el.tabPanelNotifications.classList.toggle('is-active', isNotifications);
 
   el.tabBtnLive.parentElement.classList.toggle('cds--tabs__nav-item--selected', isLive);
+  el.tabBtnWalkons.parentElement.classList.toggle('cds--tabs__nav-item--selected', isWalkons);
   el.tabBtnHistory.parentElement.classList.toggle('cds--tabs__nav-item--selected', isHistory);
   el.tabBtnNotifications.parentElement.classList.toggle('cds--tabs__nav-item--selected', isNotifications);
 
   el.tabBtnLive.setAttribute('aria-selected', String(isLive));
+  el.tabBtnWalkons.setAttribute('aria-selected', String(isWalkons));
   el.tabBtnHistory.setAttribute('aria-selected', String(isHistory));
   el.tabBtnNotifications.setAttribute('aria-selected', String(isNotifications));
 
-  if (isHistory) {
+  if (isWalkons) {
+    renderWalkOns(true);
+    ensureWalkOnsLoaded(selectedWalkOnPark);
+  } else if (isHistory) {
     populateHistoryRideSelect();
     loadHistory();
   }
@@ -1661,8 +1825,23 @@ function updateHistoryDayButtons() {
 }
 
 el.tabBtnLive.addEventListener('click', () => switchTab('live'));
+el.tabBtnWalkons.addEventListener('click', () => switchTab('walkons'));
 el.tabBtnHistory.addEventListener('click', () => switchTab('history'));
 el.tabBtnNotifications.addEventListener('click', () => switchTab('notifications'));
+
+el.walkonsParkPills.addEventListener('click', (e) => {
+  const btn = e.target.closest('button[data-walkon-park]');
+  if (!btn) return;
+  selectedWalkOnPark = btn.dataset.walkonPark;
+  for (const pill of el.walkonsParkPills.querySelectorAll('button[data-walkon-park]')) {
+    const active = pill.dataset.walkonPark === selectedWalkOnPark;
+    pill.className = active
+      ? 'cds--btn cds--btn--primary cds--btn--sm'
+      : 'cds--btn cds--btn--secondary cds--btn--sm';
+  }
+  renderWalkOns(true);
+  ensureWalkOnsLoaded(selectedWalkOnPark);
+});
 el.historyRideSelect.addEventListener('change', () => loadHistory());
 
 el.dayTodayBtn.addEventListener('click', () => {

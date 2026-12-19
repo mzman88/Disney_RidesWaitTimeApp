@@ -27,6 +27,7 @@ from history_db import (
     cancel_queue_timer,
     create_backup_zip_bytes,
     delete_ride_log,
+    detect_operating_type,
     finish_queue_timer,
     get_active_timers,
     get_ride_logs_summary,
@@ -522,6 +523,96 @@ async def fetch_and_record_weather(now_utc: datetime) -> None:
         print(f"[weather] Failed to fetch Open-Meteo weather: {exc}")
 
 
+WALK_ON_THRESHOLD_MINUTES = 15
+
+
+def build_walk_ons_snapshot(
+    live_map: dict[str, dict[str, Any]],
+    park_map: dict[str, str],
+    now_utc: datetime | None = None,
+) -> dict[str, Any]:
+    """Return current walk-on rides (<= 15 min) strictly during park open hours."""
+    now_local = (now_utc or datetime.now(timezone.utc)).astimezone(PARK_TZ)
+
+    items_by_park: dict[str, list[dict[str, Any]]] = {pid: [] for pid in PARKS}
+    for rid, item in live_map.items():
+        if item.get("entityType") != "ATTRACTION":
+            continue
+        pid = park_map.get(rid) or item.get("parkId")
+        if pid in items_by_park:
+            items_by_park[pid].append(item)
+
+    parks_status: dict[str, dict[str, Any]] = {}
+    walk_on_rides: list[dict[str, Any]] = []
+
+    for pid, park_name in PARKS.items():
+        park_items = items_by_park[pid]
+        has_data = len(park_items) > 0
+        if not has_data:
+            parks_status[pid] = {
+                "parkId": pid,
+                "parkName": park_name,
+                "hasData": False,
+                "isOpen": False,
+            }
+            continue
+
+        any_with_hours = any(bool(it.get("operatingHours")) for it in park_items)
+        if any_with_hours:
+            park_is_open = any(
+                bool(it.get("operatingHours")) and detect_operating_type(it, now_local) is not None
+                for it in park_items
+            )
+        else:
+            park_is_open = any(
+                it.get("status") == "OPERATING"
+                and isinstance(((it.get("queue") or {}).get("STANDBY") or {}).get("waitTime"), (int, float))
+                for it in park_items
+            )
+
+        parks_status[pid] = {
+            "parkId": pid,
+            "parkName": park_name,
+            "hasData": True,
+            "isOpen": park_is_open,
+        }
+
+        if not park_is_open:
+            continue
+
+        for item in park_items:
+            if item.get("status") != "OPERATING":
+                continue
+            if detect_operating_type(item, now_local) is None:
+                continue
+            queues = item.get("queue") or {}
+            standby_q = queues.get("STANDBY") or {}
+            single_q = queues.get("SINGLE_RIDER") or {}
+            wait_raw = standby_q.get("waitTime")
+            if not isinstance(wait_raw, (int, float)):
+                continue
+            wait_min = int(wait_raw)
+            if 0 <= wait_min <= WALK_ON_THRESHOLD_MINUTES:
+                walk_on_rides.append(
+                    {
+                        "id": item.get("id"),
+                        "name": item.get("name") or "Attraction",
+                        "parkId": pid,
+                        "parkName": park_name,
+                        "waitMinutes": wait_min,
+                        "singleRiderWait": single_q.get("waitTime"),
+                        "lastUpdated": item.get("lastUpdated"),
+                    }
+                )
+
+    walk_on_rides.sort(key=lambda r: (r["waitMinutes"], r["parkName"], r["name"]))
+    return {
+        "thresholdMinutes": WALK_ON_THRESHOLD_MINUTES,
+        "parks": parks_status,
+        "rides": walk_on_rides,
+    }
+
+
 async def build_state_payload() -> dict[str, Any]:
     async with state_lock:
         rides_with_live = []
@@ -534,17 +625,22 @@ async def build_state_payload() -> dict[str, Any]:
                 }
             )
         settings = dict(app_state["settings"])
+        live_snapshot = dict(live_data_by_id)
+        park_map_snapshot = dict(live_park_by_id)
 
     active_timers, ride_logs_summary = await asyncio.gather(
         asyncio.to_thread(get_active_timers, HISTORY_DB),
         asyncio.to_thread(get_ride_logs_summary, HISTORY_DB),
     )
 
+    walk_ons = build_walk_ons_snapshot(live_snapshot, park_map_snapshot)
+
     return {
         "settings": settings,
         "trackedRides": rides_with_live,
         "activeTimers": active_timers,
         "rideLogsSummary": ride_logs_summary,
+        "walkOns": walk_ons,
         "recordAllParkRides": RECORD_ALL_PARK_RIDES,
         "authEnabled": bool(APP_PASSWORD),
         "lastPollAt": last_poll_at,
@@ -935,6 +1031,40 @@ async def send_test_alert() -> dict[str, str]:
         raise HTTPException(status_code=502, detail=f"Failed to send ntfy alert: {exc}")
 
     return {"status": "sent"}
+
+
+@app.get("/api/walk-ons")
+async def get_walk_ons(park_id: str | None = None) -> dict[str, Any]:
+    """Return walk-ons (<= 15 min), fetching live data on demand for any uncached park."""
+    target_parks = [park_id] if park_id else sorted(PARKS.keys())
+    for pid in target_parks:
+        if pid not in PARKS:
+            raise HTTPException(status_code=404, detail="Unknown park ID")
+
+    missing_parks = [
+        pid
+        for pid in target_parks
+        if not any(live_park_by_id.get(rid) == pid for rid in live_data_by_id)
+    ]
+    if missing_parks:
+        results = await asyncio.gather(
+            *[_fetch_park_live(pid) for pid in missing_parks],
+            return_exceptions=True,
+        )
+        for pid, res in zip(missing_parks, results):
+            if isinstance(res, Exception):
+                continue
+            for item in res:
+                item_id = item.get("id")
+                if item_id:
+                    live_data_by_id[item_id] = item
+                    live_park_by_id[item_id] = pid
+
+    async with state_lock:
+        live_snapshot = dict(live_data_by_id)
+        park_map_snapshot = dict(live_park_by_id)
+
+    return build_walk_ons_snapshot(live_snapshot, park_map_snapshot)
 
 
 @app.get("/api/parks/{park_id}/rides")

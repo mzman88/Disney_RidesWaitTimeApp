@@ -1097,3 +1097,88 @@ body.is-pocket .queue-timer-banner {
   grid-area: timer;
   margin-bottom: 0;
 }
+
+/* Walk-Ons Tab ("What's Short Right Now?") */
+.tab-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.125rem;
+  height: 1.125rem;
+  padding: 0 0.3rem;
+  margin-left: 0.375rem;
+  border-radius: 9999px;
+  font-family: var(--cds-font-mono);
+  font-size: 0.6875rem;
+  font-weight: 600;
+  background-color: var(--cds-link-primary, #0f62fe);
+  color: #ffffff;
+}
+
+.tab-badge:empty {
+  display: none;
+}
+
+.walkons-park-pills {
+  display: flex;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.walkons-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.walkon-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.6875rem 0.875rem;
+  border: 1px solid var(--cds-border-subtle-01, #e0e0e0);
+  background-color: var(--cds-layer-02, #ffffff);
+  border-radius: 8px;
+}
+
+.walkon-info {
+  min-width: 0;
+  flex: 1;
+}
+
+.walkon-name {
+  font-size: 0.9375rem;
+  font-weight: 600;
+  margin: 0;
+}
+
+.walkon-meta {
+  font-family: var(--cds-font-mono);
+  font-size: 0.75rem;
+  color: var(--cds-text-secondary, #525252);
+  margin: 0.125rem 0 0;
+}
+
+.walkon-right {
+  display: flex;
+  align-items: center;
+  gap: 0.625rem;
+  flex-shrink: 0;
+}
+
+.walkon-wait-pill {
+  font-family: var(--cds-font-mono);
+  font-size: 0.875rem;
+  font-weight: 600;
+  min-width: 4.25rem;
+  text-align: center;
+  padding: 0.25rem 0.5rem;
+  border-radius: 6px;
+  background-color: rgba(16, 185, 129, 0.16);
+  color: #047857;
+}
+
+.cds--g100 .walkon-wait-pill {
+  color: #6ee7b7;
+}

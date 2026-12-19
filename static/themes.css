@@ -432,3 +432,18 @@ body[data-theme]:not([data-theme="carbon"]) .recap-log-row {
 body[data-theme]:not([data-theme="carbon"]) .recap-log-meta {
   color: var(--ed-muted);
 }
+
+body[data-theme]:not([data-theme="carbon"]) .tab-badge {
+  background-color: var(--ed-accent);
+  color: var(--ed-accent-text);
+}
+
+body[data-theme]:not([data-theme="carbon"]) .walkon-row {
+  background-color: var(--ed-surface-2);
+  border-color: var(--ed-border);
+  border-radius: calc(var(--ed-radius) - 4px);
+}
+
+body[data-theme]:not([data-theme="carbon"]) .walkon-meta {
+  color: var(--ed-muted);
+}

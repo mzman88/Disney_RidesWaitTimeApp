@@ -105,6 +105,11 @@
           </button>
         </li>
         <li class="cds--tabs__nav-item" role="presentation">
+          <button id="tab-btn-walkons" class="cds--tabs__nav-link" type="button" role="tab" aria-selected="false">
+            Walk-Ons<span id="walkons-tab-badge" class="tab-badge"></span>
+          </button>
+        </li>
+        <li class="cds--tabs__nav-item" role="presentation">
           <button id="tab-btn-history" class="cds--tabs__nav-link" type="button" role="tab" aria-selected="false">
             History
           </button>
@@ -176,6 +181,27 @@
       <div id="recap-stats-grid" class="recap-stats-grid"></div>
       <div id="recap-log-list" class="recap-log-list"></div>
     </section>
+    </div>
+
+    <div id="tab-panel-walkons" class="tab-panel" role="tabpanel" aria-labelledby="tab-btn-walkons">
+      <section class="cds--tile section-tile" aria-label="What's Short Right Now park selector">
+        <div class="section-header">
+          <div>
+            <h2 class="section-title">What’s Short Right Now? (≤ 15 min)</h2>
+            <p id="walkons-subtitle" class="section-subtitle">
+              Live walk-on rides auto-updating as wait times cross the 15-minute threshold.
+            </p>
+          </div>
+          <div id="walkons-park-pills" class="walkons-park-pills" role="group" aria-label="Filter walk-ons by park">
+            <button type="button" class="cds--btn cds--btn--primary cds--btn--sm" data-walkon-park="all">All Parks</button>
+            <button type="button" class="cds--btn cds--btn--secondary cds--btn--sm" data-walkon-park="47f90d2c-e191-4239-a466-5892ef59a88b">EPCOT</button>
+            <button type="button" class="cds--btn cds--btn--secondary cds--btn--sm" data-walkon-park="75ea578a-adc8-4116-a54d-dccb60765ef9">Magic Kingdom</button>
+            <button type="button" class="cds--btn cds--btn--secondary cds--btn--sm" data-walkon-park="288747d1-8b4f-4a64-867e-ea7c9b27bad8">Hollywood Studios</button>
+            <button type="button" class="cds--btn cds--btn--secondary cds--btn--sm" data-walkon-park="1c84a229-8862-4648-9c71-378ddd2c7693">Animal Kingdom</button>
+          </div>
+        </div>
+        <div id="walkons-list" class="walkons-list" aria-live="polite"></div>
+      </section>
     </div>
 
     <div id="tab-panel-history" class="tab-panel" role="tabpanel" aria-labelledby="tab-btn-history">
