@@ -412,7 +412,8 @@ body[data-theme]:not([data-theme="carbon"]) .history-date-input {
   color: var(--ed-text);
 }
 
-body[data-theme]:not([data-theme="carbon"]) .heatmap-table th {
+body[data-theme]:not([data-theme="carbon"]) .heatmap-table th,
+body[data-theme]:not([data-theme="carbon"]) .heatmap-legend {
   color: var(--ed-muted);
 }
 

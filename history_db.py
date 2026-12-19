@@ -399,11 +399,24 @@ def _build_typical_curve(
     return curve, label
 
 
+def _classify_special_operating_type(op_type: str | None) -> tuple[str | None, str]:
+    """Classify operating_type into (special_category, display_label); None means normal Operating."""
+    clean = (op_type or "Operating").strip()
+    low = clean.lower()
+    if low == "operating" or not clean:
+        return None, "Operating"
+    if "early" in low:
+        return "early-entry", clean
+    if "extended" in low:
+        return "extended-evening", clean
+    return "ticketed-event", clean
+
+
 def _build_heatmap(conn: sqlite3.Connection, ride_id: str) -> dict[str, Any]:
     """Build a 7-day x hour-of-day average wait heatmap from the 90-day archive."""
     rows = conn.execute(
         """
-        SELECT local_date, local_hour, wait_minutes
+        SELECT local_date, local_hour, wait_minutes, operating_type
         FROM wait_history
         WHERE ride_id = ?
           AND status = 'OPERATING'
@@ -414,9 +427,17 @@ def _build_heatmap(conn: sqlite3.Connection, ride_id: str) -> dict[str, Any]:
     ).fetchall()
 
     if not rows:
-        return {"days": WEEKDAY_NAMES, "hours": [], "cells": [], "bestWindows": []}
+        return {
+            "days": WEEKDAY_NAMES,
+            "hours": [],
+            "cells": [],
+            "bestWindows": [],
+            "specialTypesPresent": [],
+        }
 
     cell_vals: dict[tuple[int, int], list[int]] = defaultdict(list)
+    regular_vals: dict[tuple[int, int], list[int]] = defaultdict(list)
+    cell_type_counts: dict[tuple[int, int], dict[str, int]] = defaultdict(lambda: defaultdict(int))
     observed_hours: set[int] = set()
     date_weekday_cache: dict[str, int] = {}
 
@@ -430,39 +451,91 @@ def _build_heatmap(conn: sqlite3.Connection, ride_id: str) -> dict[str, Any]:
             except ValueError:
                 continue
         hr = int(row["local_hour"])
+        wait_val = int(row["wait_minutes"])
+        op_raw = (row["operating_type"] or "Operating").strip() or "Operating"
         observed_hours.add(hr)
-        cell_vals[(wd, hr)].append(int(row["wait_minutes"]))
+        cell_vals[(wd, hr)].append(wait_val)
+        cell_type_counts[(wd, hr)][op_raw] += 1
+        cat, _ = _classify_special_operating_type(op_raw)
+        if cat is None:
+            regular_vals[(wd, hr)].append(wait_val)
 
     if not observed_hours:
-        return {"days": WEEKDAY_NAMES, "hours": [], "cells": [], "bestWindows": []}
+        return {
+            "days": WEEKDAY_NAMES,
+            "hours": [],
+            "cells": [],
+            "bestWindows": [],
+            "specialTypesPresent": [],
+        }
 
     # Order hours by park day (5 AM..11 PM, then post-midnight 12 AM..4 AM)
     # and omit empty overnight closed-park hours.
     hours = sorted(observed_hours, key=lambda h: h if h >= 5 else h + 24)
     cells: list[dict[str, Any]] = []
+    regular_candidates: list[dict[str, Any]] = []
+    special_present: set[str] = set()
+
     for wd in range(7):
         for hr in hours:
             vals = cell_vals.get((wd, hr))
-            if vals:
-                cells.append(
+            if not vals:
+                continue
+
+            type_counts = cell_type_counts[(wd, hr)]
+            total_n = len(vals)
+            reg_list = regular_vals.get((wd, hr), [])
+            special_counts = {
+                t: c for t, c in type_counts.items() if _classify_special_operating_type(t)[0] is not None
+            }
+            special_total = sum(special_counts.values())
+
+            special_category: str | None = None
+            op_label = "Operating"
+            if special_counts and special_total >= (total_n / 2):
+                top_special = max(special_counts.items(), key=lambda kv: kv[1])[0]
+                special_category, op_label = _classify_special_operating_type(top_special)
+                if special_category:
+                    special_present.add(special_category)
+            elif special_counts and special_total >= max(1, total_n * 0.25):
+                top_special = max(special_counts.items(), key=lambda kv: kv[1])[0]
+                op_label = f"Operating / {top_special}"
+
+            cell_obj = {
+                "weekdayIndex": wd,
+                "weekday": WEEKDAY_NAMES[wd],
+                "hour": hr,
+                "hourLabel": _format_hour_label(hr),
+                "avgWait": round(sum(vals) / len(vals), 1),
+                "samples": total_n,
+                "operatingType": op_label,
+                "specialCategory": special_category,
+            }
+            cells.append(cell_obj)
+
+            # Only normal operating hours qualify for "Best" pill recommendations
+            if special_category is None and reg_list:
+                regular_candidates.append(
                     {
-                        "weekdayIndex": wd,
                         "weekday": WEEKDAY_NAMES[wd],
-                        "hour": hr,
                         "hourLabel": _format_hour_label(hr),
-                        "avgWait": round(sum(vals) / len(vals), 1),
-                        "samples": len(vals),
+                        "avgWait": round(sum(reg_list) / len(reg_list), 1),
+                        "samples": len(reg_list),
                     }
                 )
 
     ranked = sorted(
-        [c for c in cells if c["samples"] >= 2],
+        [c for c in regular_candidates if c["samples"] >= 2],
         key=lambda c: (c["avgWait"], -c["samples"]),
-    ) or sorted(cells, key=lambda c: c["avgWait"])
+    ) or sorted(regular_candidates, key=lambda c: c["avgWait"])
 
     best_windows = [
         {"weekday": c["weekday"], "hourLabel": c["hourLabel"], "avgWait": c["avgWait"]}
         for c in ranked[:3]
+    ]
+
+    ordered_specials = [
+        k for k in ("early-entry", "extended-evening", "ticketed-event") if k in special_present
     ]
 
     return {
@@ -470,6 +543,7 @@ def _build_heatmap(conn: sqlite3.Connection, ride_id: str) -> dict[str, Any]:
         "hours": [{"hour": h, "label": _format_hour_label(h)} for h in hours],
         "cells": cells,
         "bestWindows": best_windows,
+        "specialTypesPresent": ordered_specials,
     }
 
 

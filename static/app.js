@@ -1573,6 +1573,27 @@ function renderHeatmap(heatmap) {
   const span = Math.max(10, maxW - minW);
   const isDark = document.body.classList.contains('cds--g100');
 
+  if (heatmap.specialTypesPresent && heatmap.specialTypesPresent.length > 0) {
+    const labels = {
+      'early-entry': 'Early Entry',
+      'extended-evening': 'Extended Evening',
+      'ticketed-event': 'Ticketed / Special Event',
+    };
+    const legend = document.createElement('div');
+    legend.className = 'heatmap-legend';
+    for (const key of heatmap.specialTypesPresent) {
+      const item = document.createElement('span');
+      item.className = 'heatmap-legend-item';
+      const bar = document.createElement('span');
+      bar.className = `heatmap-legend-bar is-${key}`;
+      const txt = document.createElement('span');
+      txt.textContent = labels[key] || key;
+      item.append(bar, txt);
+      legend.appendChild(item);
+    }
+    el.heatmapContainer.appendChild(legend);
+  }
+
   const scroll = document.createElement('div');
   scroll.className = 'heatmap-scroll';
   const table = document.createElement('table');
@@ -1608,14 +1629,17 @@ function renderHeatmap(heatmap) {
         td.className = 'heatmap-cell is-empty';
         td.textContent = '–';
       } else {
-        td.className = 'heatmap-cell';
+        td.className = cell.specialCategory
+          ? `heatmap-cell is-${cell.specialCategory}`
+          : 'heatmap-cell';
         const ratio = Math.max(0, Math.min(1, (cell.avgWait - minW) / span));
         const hue = Math.round(145 - ratio * 141);
         const bgAlpha = isDark ? 0.34 : 0.24;
         td.style.backgroundColor = `hsla(${hue}, 78%, ${isDark ? 48 : 50}%, ${bgAlpha})`;
         td.style.color = isDark ? `hsl(${hue}, 90%, 82%)` : `hsl(${hue}, 75%, 24%)`;
         td.textContent = `${Math.round(cell.avgWait)}`;
-        td.title = `${cell.weekday} ${cell.hourLabel}: avg ${cell.avgWait} min (${cell.samples} samples)`;
+        const opNote = cell.operatingType && cell.operatingType !== 'Operating' ? ` · ${cell.operatingType}` : '';
+        td.title = `${cell.weekday} ${cell.hourLabel}: avg ${cell.avgWait} min${opNote} (${cell.samples} samples)`;
       }
       tr.appendChild(td);
     }
