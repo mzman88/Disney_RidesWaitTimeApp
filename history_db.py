@@ -436,7 +436,9 @@ def _build_heatmap(conn: sqlite3.Connection, ride_id: str) -> dict[str, Any]:
     if not observed_hours:
         return {"days": WEEKDAY_NAMES, "hours": [], "cells": [], "bestWindows": []}
 
-    hours = list(range(min(observed_hours), max(observed_hours) + 1))
+    # Order hours by park day (5 AM..11 PM, then post-midnight 12 AM..4 AM)
+    # and omit empty overnight closed-park hours.
+    hours = sorted(observed_hours, key=lambda h: h if h >= 5 else h + 24)
     cells: list[dict[str, Any]] = []
     for wd in range(7):
         for hr in hours:
