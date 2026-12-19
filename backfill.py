@@ -283,7 +283,11 @@ def backfill_parks(
     now_utc = datetime.now(timezone.utc)
     today_local = now_utc.astimezone(PARK_TZ).date()
     end_day = today_local if include_today else (today_local - timedelta(days=1))
-    start_day = end_day - timedelta(days=max(days - 1, 0))
+    # ThemeParks.wiki counts the rolling history window inclusive of today
+    # (e.g., 30 days on 2026-12-19 allows 2026-11-20 through 2026-12-19).
+    start_day = today_local - timedelta(days=max(days - 1, 0))
+    if start_day > end_day:
+        start_day = end_day
 
     target_days = [
         start_day + timedelta(days=offset)
@@ -314,7 +318,12 @@ def backfill_parks(
                 total_requests += 1
 
                 if status_code == 403:
-                    earliest = payload.get("earliestDate") or payload.get("earliest") or ""
+                    earliest = (
+                        payload.get("earliestAllowedDate")
+                        or payload.get("earliestDate")
+                        or payload.get("earliest")
+                        or ""
+                    )
                     msg = payload.get("message") or payload.get("error") or "History window exceeded"
                     print(
                         f"  {day_str}: [403] {msg}"
