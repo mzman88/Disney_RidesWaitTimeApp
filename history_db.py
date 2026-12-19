@@ -100,6 +100,40 @@ def init_db(db_path: Path) -> None:
                 ON operating_hours_history (local_date)
             """
         )
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS queue_timers (
+                ride_id TEXT PRIMARY KEY,
+                ride_name TEXT NOT NULL,
+                park_id TEXT NOT NULL,
+                park_name TEXT NOT NULL,
+                started_at TEXT NOT NULL,
+                posted_wait_minutes INTEGER
+            )
+            """
+        )
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS ride_logs (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                ride_id TEXT NOT NULL,
+                ride_name TEXT NOT NULL,
+                park_id TEXT NOT NULL,
+                park_name TEXT NOT NULL,
+                local_date TEXT NOT NULL,
+                started_at TEXT NOT NULL,
+                boarded_at TEXT NOT NULL,
+                posted_wait_minutes INTEGER,
+                actual_wait_minutes REAL NOT NULL
+            )
+            """
+        )
+        conn.execute(
+            """
+            CREATE INDEX IF NOT EXISTS idx_ride_logs_date
+                ON ride_logs (local_date DESC, boarded_at DESC)
+            """
+        )
         conn.commit()
 
 
@@ -851,3 +885,193 @@ def create_backup_zip_bytes(db_path: Path, state_file: Path) -> bytes:
                 zf.write(state_file, arcname="state.json")
 
     return buf.getvalue()
+
+
+def start_queue_timer(
+    db_path: Path,
+    *,
+    ride_id: str,
+    ride_name: str,
+    park_id: str,
+    park_name: str,
+    posted_wait_minutes: int | None,
+    started_at_utc: datetime | None = None,
+) -> dict[str, Any]:
+    now_iso = (started_at_utc or datetime.now(timezone.utc)).isoformat()
+    with _connect(db_path) as conn:
+        conn.execute(
+            """
+            INSERT INTO queue_timers (
+                ride_id, ride_name, park_id, park_name, started_at, posted_wait_minutes
+            ) VALUES (?, ?, ?, ?, ?, ?)
+            ON CONFLICT(ride_id) DO UPDATE SET
+                ride_name = excluded.ride_name,
+                park_id = excluded.park_id,
+                park_name = excluded.park_name,
+                started_at = excluded.started_at,
+                posted_wait_minutes = excluded.posted_wait_minutes
+            """,
+            (ride_id, ride_name, park_id, park_name, now_iso, posted_wait_minutes),
+        )
+        conn.commit()
+    return {
+        "rideId": ride_id,
+        "rideName": ride_name,
+        "parkId": park_id,
+        "parkName": park_name,
+        "startedAt": now_iso,
+        "postedWaitMinutes": posted_wait_minutes,
+    }
+
+
+def get_active_timers(db_path: Path) -> list[dict[str, Any]]:
+    with _connect(db_path, row_factory=sqlite3.Row) as conn:
+        rows = conn.execute(
+            """
+            SELECT ride_id, ride_name, park_id, park_name, started_at, posted_wait_minutes
+            FROM queue_timers
+            ORDER BY started_at ASC
+            """
+        ).fetchall()
+    return [
+        {
+            "rideId": r["ride_id"],
+            "rideName": r["ride_name"],
+            "parkId": r["park_id"],
+            "parkName": r["park_name"],
+            "startedAt": r["started_at"],
+            "postedWaitMinutes": r["posted_wait_minutes"],
+        }
+        for r in rows
+    ]
+
+
+def cancel_queue_timer(db_path: Path, ride_id: str) -> bool:
+    with _connect(db_path) as conn:
+        cur = conn.execute("DELETE FROM queue_timers WHERE ride_id = ?", (ride_id,))
+        conn.commit()
+        return cur.rowcount > 0
+
+
+def finish_queue_timer(
+    db_path: Path,
+    ride_id: str,
+    boarded_at_utc: datetime | None = None,
+) -> dict[str, Any] | None:
+    now_utc = boarded_at_utc or datetime.now(timezone.utc)
+    now_local = now_utc.astimezone(PARK_TZ)
+    with _connect(db_path, row_factory=sqlite3.Row) as conn:
+        timer = conn.execute(
+            """
+            SELECT ride_id, ride_name, park_id, park_name, started_at, posted_wait_minutes
+            FROM queue_timers
+            WHERE ride_id = ?
+            """,
+            (ride_id,),
+        ).fetchone()
+        if not timer:
+            return None
+
+        started_dt = datetime.fromisoformat(timer["started_at"])
+        actual_min = round(max(0.1, (now_utc - started_dt).total_seconds() / 60.0), 1)
+        cur = conn.execute(
+            """
+            INSERT INTO ride_logs (
+                ride_id, ride_name, park_id, park_name, local_date,
+                started_at, boarded_at, posted_wait_minutes, actual_wait_minutes
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                timer["ride_id"],
+                timer["ride_name"],
+                timer["park_id"],
+                timer["park_name"],
+                now_local.date().isoformat(),
+                timer["started_at"],
+                now_utc.isoformat(),
+                timer["posted_wait_minutes"],
+                actual_min,
+            ),
+        )
+        conn.execute("DELETE FROM queue_timers WHERE ride_id = ?", (ride_id,))
+        conn.commit()
+        return {
+            "id": cur.lastrowid,
+            "rideId": timer["ride_id"],
+            "rideName": timer["ride_name"],
+            "parkId": timer["park_id"],
+            "parkName": timer["park_name"],
+            "localDate": now_local.date().isoformat(),
+            "startedAt": timer["started_at"],
+            "boardedAt": now_utc.isoformat(),
+            "postedWaitMinutes": timer["posted_wait_minutes"],
+            "actualWaitMinutes": actual_min,
+        }
+
+
+def query_ride_logs(db_path: Path, limit: int = 100) -> list[dict[str, Any]]:
+    with _connect(db_path, row_factory=sqlite3.Row) as conn:
+        rows = conn.execute(
+            """
+            SELECT id, ride_id, ride_name, park_id, park_name, local_date,
+                   started_at, boarded_at, posted_wait_minutes, actual_wait_minutes
+            FROM ride_logs
+            ORDER BY id DESC
+            LIMIT ?
+            """,
+            (max(1, min(limit, 500)),),
+        ).fetchall()
+    return [
+        {
+            "id": r["id"],
+            "rideId": r["ride_id"],
+            "rideName": r["ride_name"],
+            "parkId": r["park_id"],
+            "parkName": r["park_name"],
+            "localDate": r["local_date"],
+            "startedAt": r["started_at"],
+            "boardedAt": r["boarded_at"],
+            "postedWaitMinutes": r["posted_wait_minutes"],
+            "actualWaitMinutes": r["actual_wait_minutes"],
+        }
+        for r in rows
+    ]
+
+
+def get_ride_logs_summary(db_path: Path, now_utc: datetime | None = None) -> dict[str, Any]:
+    today_str = (now_utc or datetime.now(timezone.utc)).astimezone(PARK_TZ).date().isoformat()
+    logs = query_ride_logs(db_path, limit=200)
+
+    def summarize(items: list[dict[str, Any]]) -> dict[str, Any]:
+        total_posted = sum(
+            i["postedWaitMinutes"] for i in items if isinstance(i.get("postedWaitMinutes"), (int, float))
+        )
+        total_actual = round(sum(float(i["actualWaitMinutes"]) for i in items), 1)
+        comparable = [
+            i for i in items if isinstance(i.get("postedWaitMinutes"), (int, float))
+        ]
+        saved_min = round(
+            sum(float(i["postedWaitMinutes"]) - float(i["actualWaitMinutes"]) for i in comparable),
+            1,
+        )
+        return {
+            "count": len(items),
+            "totalPostedMinutes": round(total_posted, 1),
+            "totalActualMinutes": total_actual,
+            "savedMinutes": saved_min,
+        }
+
+    today_logs = [i for i in logs if i["localDate"] == today_str]
+    return {
+        "todayDate": today_str,
+        "today": summarize(today_logs),
+        "allTime": summarize(logs),
+        "recentLogs": logs[:25],
+    }
+
+
+def delete_ride_log(db_path: Path, log_id: int) -> bool:
+    with _connect(db_path) as conn:
+        cur = conn.execute("DELETE FROM ride_logs WHERE id = ?", (log_id,))
+        conn.commit()
+        return cur.rowcount > 0

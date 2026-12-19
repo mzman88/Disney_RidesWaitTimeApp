@@ -142,6 +142,10 @@ const el = {
   typicalOverlayLabel: document.getElementById('typical-overlay-label'),
   heatmapBestWindows: document.getElementById('heatmap-best-windows'),
   heatmapContainer: document.getElementById('heatmap-container'),
+  tripRecapCard: document.getElementById('trip-recap-card'),
+  recapHeadline: document.getElementById('recap-headline'),
+  recapStatsGrid: document.getElementById('recap-stats-grid'),
+  recapLogList: document.getElementById('recap-log-list'),
 };
 
 let activeTab = 'live';
@@ -152,6 +156,7 @@ let lastHistoryPayload = null;
 let lastDashboardSignature = null;
 let lastHistorySelectSignature = null;
 let lastHistoryLoadedPollAt = null;
+let lastRecapSignature = null;
 let isLoadingState = false;
 let sseConnected = false;
 let eventSource = null;
@@ -203,12 +208,36 @@ function showToast(message, options = {}) {
   setTimeout(dismiss, durationMs);
 }
 
-function formatTime(isoString) {
+function formatTime(isoString, includeSeconds = true) {
   if (!isoString) return '--';
   const date = new Date(isoString);
   return Number.isNaN(date.getTime())
     ? '--'
-    : date.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', second: '2-digit' });
+    : date.toLocaleTimeString(
+        [],
+        includeSeconds
+          ? { hour: 'numeric', minute: '2-digit', second: '2-digit' }
+          : { hour: 'numeric', minute: '2-digit' }
+      );
+}
+
+function formatDurationMinutes(minutes) {
+  const abs = Math.abs(Math.round(minutes));
+  if (abs < 60) return `${abs} min`;
+  const h = Math.floor(abs / 60);
+  const m = abs % 60;
+  return m > 0 ? `${h}h ${m}m` : `${h}h`;
+}
+
+function formatElapsedClock(startedIso) {
+  const startMs = new Date(startedIso).getTime();
+  if (Number.isNaN(startMs)) return '00:00';
+  const totalSec = Math.max(0, Math.floor((Date.now() - startMs) / 1000));
+  const hrs = Math.floor(totalSec / 3600);
+  const mins = Math.floor((totalSec % 3600) / 60);
+  const secs = totalSec % 60;
+  const pad = (n) => String(n).padStart(2, '0');
+  return hrs > 0 ? `${hrs}:${pad(mins)}:${pad(secs)}` : `${pad(mins)}:${pad(secs)}`;
 }
 
 function showError(message) {
@@ -308,6 +337,7 @@ function applyState(state, syncSettingsForm = false) {
   const dashboardSignature = JSON.stringify({
     lastPollAt: state.lastPollAt,
     trackedRides: state.trackedRides,
+    activeTimers: state.activeTimers || [],
     ntfyTopic: state.settings?.ntfyTopic || '',
     notificationsEnabled: state.settings?.notificationsEnabled !== false,
   });
@@ -315,6 +345,7 @@ function applyState(state, syncSettingsForm = false) {
     lastDashboardSignature = dashboardSignature;
     renderDashboard();
   }
+  renderTripRecap();
   populateHistoryRideSelect();
   if (
     activeTab === 'history' &&
@@ -615,11 +646,39 @@ function createRideCard(ride) {
   checkbox.addEventListener('change', saveRideAlert);
   thresholdInput.addEventListener('change', saveRideAlert);
 
-  top.append(header, waitDisplay, metaGrid, alertBox);
+  // Active In-Line Queue Timer Banner
+  const timerBanner = document.createElement('div');
+  timerBanner.className = 'queue-timer-banner';
+  const timerInfo = document.createElement('div');
+  const timerClock = document.createElement('div');
+  timerClock.className = 'queue-timer-clock';
+  const timerSub = document.createElement('div');
+  timerSub.className = 'queue-timer-sub';
+  timerInfo.append(timerClock, timerSub);
+
+  const timerActions = document.createElement('div');
+  timerActions.className = 'queue-timer-actions';
+  const boardedBtn = document.createElement('button');
+  boardedBtn.type = 'button';
+  boardedBtn.className = 'cds--btn cds--btn--primary cds--btn--sm';
+  boardedBtn.textContent = 'Boarded!';
+  const cancelTimerBtn = document.createElement('button');
+  cancelTimerBtn.type = 'button';
+  cancelTimerBtn.className = 'cds--btn cds--btn--secondary cds--btn--sm';
+  cancelTimerBtn.textContent = 'Cancel';
+  timerActions.append(boardedBtn, cancelTimerBtn);
+  timerBanner.append(timerInfo, timerActions);
+
+  top.append(header, waitDisplay, metaGrid, timerBanner, alertBox);
 
   // Actions
   const actions = document.createElement('div');
   actions.className = 'card-actions';
+
+  const inLineBtn = document.createElement('button');
+  inLineBtn.type = 'button';
+  inLineBtn.className = 'cds--btn cds--btn--tertiary cds--btn--sm';
+  inLineBtn.textContent = "I'm in line";
 
   const entry = {
     card,
@@ -635,11 +694,55 @@ function createRideCard(ride) {
       metaSingle,
       metaApiUpdated,
       metaServerChecked,
+      timerBanner,
+      timerClock,
+      timerSub,
+      inLineBtn,
       checkbox,
       thresholdInput,
       alertMeta,
     },
   };
+
+  inLineBtn.addEventListener('click', async () => {
+    inLineBtn.disabled = true;
+    try {
+      const res = await apiFetch(`/api/timers/${ride.id}/start`, { method: 'POST' });
+      applyState(res.state, false);
+      showToast(`Timer started for ${entry.rideSnapshot.name}`);
+    } catch (err) {
+      showError(err instanceof Error ? err.message : 'Unable to start queue timer');
+    } finally {
+      inLineBtn.disabled = false;
+    }
+  });
+
+  boardedBtn.addEventListener('click', async () => {
+    boardedBtn.disabled = true;
+    try {
+      const res = await apiFetch(`/api/timers/${ride.id}/finish`, { method: 'POST' });
+      applyState(res.state, false);
+      const log = res.log;
+      const postedNote =
+        typeof log.postedWaitMinutes === 'number'
+          ? ` (posted ${log.postedWaitMinutes} min)`
+          : '';
+      showToast(`Logged ${log.actualWaitMinutes} min actual wait${postedNote}!`);
+    } catch (err) {
+      showError(err instanceof Error ? err.message : 'Unable to finish queue timer');
+    } finally {
+      boardedBtn.disabled = false;
+    }
+  });
+
+  cancelTimerBtn.addEventListener('click', async () => {
+    try {
+      const res = await apiFetch(`/api/timers/${ride.id}/cancel`, { method: 'POST' });
+      applyState(res.state, false);
+    } catch (err) {
+      showError(err instanceof Error ? err.message : 'Unable to cancel queue timer');
+    }
+  });
 
   const removeBtn = document.createElement('button');
   removeBtn.type = 'button';
@@ -676,13 +779,13 @@ function createRideCard(ride) {
     }
   });
 
-  actions.appendChild(removeBtn);
+  actions.append(inLineBtn, removeBtn);
   card.append(top, actions);
 
   return entry;
 }
 
-function patchRideCard(entry, ride) {
+function patchRideCard(entry, ride, activeTimer) {
   entry.rideSnapshot = ride;
   const { card, refs } = entry;
   const live = ride.live;
@@ -731,6 +834,19 @@ function patchRideCard(entry, ride) {
   refs.metaApiUpdated.valueEl.textContent = formatTime(live?.lastUpdated);
   refs.metaServerChecked.valueEl.textContent = formatTime(currentState.lastPollAt);
 
+  if (activeTimer) {
+    refs.timerBanner.classList.add('is-active');
+    refs.timerClock.textContent = `In line: ${formatElapsedClock(activeTimer.startedAt)}`;
+    refs.timerSub.textContent =
+      typeof activeTimer.postedWaitMinutes === 'number'
+        ? `Posted wait: ${activeTimer.postedWaitMinutes} min`
+        : 'Tracking actual wait';
+    refs.inLineBtn.style.display = 'none';
+  } else {
+    refs.timerBanner.classList.remove('is-active');
+    refs.inLineBtn.style.display = '';
+  }
+
   if (document.activeElement !== refs.checkbox) {
     refs.checkbox.checked = Boolean(ride.alertEnabled);
   }
@@ -774,19 +890,105 @@ function renderDashboard() {
     }
   }
 
+  const timersByRide = new Map((currentState.activeTimers || []).map((t) => [t.rideId, t]));
+
   rides.forEach((ride, idx) => {
     let entry = rideCardMap.get(ride.id);
     if (!entry) {
       entry = createRideCard(ride);
       rideCardMap.set(ride.id, entry);
     }
-    patchRideCard(entry, ride);
+    patchRideCard(entry, ride, timersByRide.get(ride.id) || null);
 
     const currentAtIdx = el.dashboardGrid.children[idx];
     if (currentAtIdx !== entry.card) {
       el.dashboardGrid.insertBefore(entry.card, currentAtIdx || null);
     }
   });
+}
+
+function renderTripRecap() {
+  const summary = currentState.rideLogsSummary;
+  const sig = JSON.stringify(summary);
+  if (sig === lastRecapSignature) return;
+  lastRecapSignature = sig;
+
+  if (!summary || !summary.allTime || summary.allTime.count === 0) {
+    el.tripRecapCard.classList.add('is-hidden');
+    return;
+  }
+
+  el.tripRecapCard.classList.remove('is-hidden');
+  const primary = summary.today.count > 0 ? summary.today : summary.allTime;
+  const labelScope = summary.today.count > 0 ? 'Today' : 'Trip total';
+  const diffText =
+    primary.savedMinutes >= 0
+      ? `saved ${formatDurationMinutes(primary.savedMinutes)}`
+      : `${formatDurationMinutes(primary.savedMinutes)} longer than posted`;
+
+  el.recapHeadline.textContent =
+    `${labelScope}: ${primary.count} ride${primary.count === 1 ? '' : 's'} · ` +
+    `${Math.round(primary.totalPostedMinutes)} min posted · ` +
+    `${Math.round(primary.totalActualMinutes)} min actual — ${diffText}!`;
+
+  const stats = [
+    { label: 'Rides Timed (Today)', value: String(summary.today.count) },
+    {
+      label: 'Posted vs. Actual (Today)',
+      value: `${Math.round(summary.today.totalPostedMinutes)}m / ${Math.round(summary.today.totalActualMinutes)}m`,
+    },
+    {
+      label: 'Time Saved (Today)',
+      value: `${summary.today.savedMinutes >= 0 ? '−' : '+'}${formatDurationMinutes(summary.today.savedMinutes)}`,
+    },
+    { label: 'All-Time Rides Timed', value: String(summary.allTime.count) },
+  ];
+
+  el.recapStatsGrid.innerHTML = '';
+  for (const st of stats) {
+    const box = document.createElement('div');
+    box.className = 'weather-stat';
+    const lbl = document.createElement('p');
+    lbl.className = 'weather-stat-label';
+    lbl.textContent = st.label;
+    const val = document.createElement('p');
+    val.className = 'weather-stat-value';
+    val.textContent = st.value;
+    box.append(lbl, val);
+    el.recapStatsGrid.appendChild(box);
+  }
+
+  el.recapLogList.innerHTML = '';
+  for (const log of summary.recentLogs || []) {
+    const row = document.createElement('div');
+    row.className = 'recap-log-row';
+
+    const info = document.createElement('div');
+    const title = document.createElement('strong');
+    title.textContent = `${log.rideName} `;
+    const meta = document.createElement('span');
+    meta.className = 'recap-log-meta';
+    const postedStr =
+      typeof log.postedWaitMinutes === 'number' ? `Posted ${log.postedWaitMinutes}m → ` : '';
+    meta.textContent = `${log.parkName} · ${postedStr}Actual ${log.actualWaitMinutes}m (${formatTime(log.boardedAt, false)})`;
+    info.append(title, meta);
+
+    const delBtn = document.createElement('button');
+    delBtn.type = 'button';
+    delBtn.className = 'cds--btn cds--btn--danger-ghost cds--btn--sm';
+    delBtn.textContent = 'Delete';
+    delBtn.addEventListener('click', async () => {
+      try {
+        const res = await apiFetch(`/api/ride-logs/${log.id}`, { method: 'DELETE' });
+        applyState(res.state, false);
+      } catch (err) {
+        showError(err instanceof Error ? err.message : 'Unable to delete log');
+      }
+    });
+
+    row.append(info, delBtn);
+    el.recapLogList.appendChild(row);
+  }
 }
 
 el.generateTopicBtn.addEventListener('click', () => {
@@ -923,6 +1125,13 @@ function updateKioskClock() {
 
 setInterval(() => {
   updateKioskClock();
+  const timersByRide = new Map((currentState.activeTimers || []).map((t) => [t.rideId, t]));
+  for (const [rideId, entry] of rideCardMap.entries()) {
+    const timer = timersByRide.get(rideId);
+    if (timer && entry.refs.timerClock) {
+      entry.refs.timerClock.textContent = `In line: ${formatElapsedClock(timer.startedAt)}`;
+    }
+  }
   if (isLoadingState) return;
   const remaining = computeSecondsRemaining();
   secondsLeft = remaining;

@@ -24,13 +24,20 @@ from pydantic import BaseModel, Field
 from history_db import (
     PARK_TZ,
     any_ride_open,
+    cancel_queue_timer,
     create_backup_zip_bytes,
+    delete_ride_log,
+    finish_queue_timer,
+    get_active_timers,
+    get_ride_logs_summary,
     init_db,
     prune_old_history,
     query_export_rows,
     query_ride_history,
+    query_ride_logs,
     record_samples,
     record_weather,
+    start_queue_timer,
 )
 
 BASE_DIR = Path(__file__).parent
@@ -526,15 +533,24 @@ async def build_state_payload() -> dict[str, Any]:
                     "live": live_data_by_id.get(ride["id"]),
                 }
             )
-        return {
-            "settings": dict(app_state["settings"]),
-            "trackedRides": rides_with_live,
-            "recordAllParkRides": RECORD_ALL_PARK_RIDES,
-            "authEnabled": bool(APP_PASSWORD),
-            "lastPollAt": last_poll_at,
-            "lastPollError": last_poll_error,
-            "pollIntervalSeconds": POLL_INTERVAL_SECONDS,
-        }
+        settings = dict(app_state["settings"])
+
+    active_timers, ride_logs_summary = await asyncio.gather(
+        asyncio.to_thread(get_active_timers, HISTORY_DB),
+        asyncio.to_thread(get_ride_logs_summary, HISTORY_DB),
+    )
+
+    return {
+        "settings": settings,
+        "trackedRides": rides_with_live,
+        "activeTimers": active_timers,
+        "rideLogsSummary": ride_logs_summary,
+        "recordAllParkRides": RECORD_ALL_PARK_RIDES,
+        "authEnabled": bool(APP_PASSWORD),
+        "lastPollAt": last_poll_at,
+        "lastPollError": last_poll_error,
+        "pollIntervalSeconds": POLL_INTERVAL_SECONDS,
+    }
 
 
 async def broadcast_sse() -> None:
@@ -1109,6 +1125,67 @@ async def export_history(
         media_type="text/csv; charset=utf-8",
         headers={"Content-Disposition": f'attachment; filename="wdw-history-{slug}-{stamp}.csv"'},
     )
+
+
+@app.post("/api/timers/{ride_id}/start")
+async def start_timer(ride_id: str) -> dict[str, Any]:
+    async with state_lock:
+        ride = next((r for r in app_state["trackedRides"] if r["id"] == ride_id), None)
+        live = live_data_by_id.get(ride_id) or {}
+        if not ride and not live:
+            raise HTTPException(status_code=404, detail="Ride not found")
+        ride_name = live.get("name") or (ride["name"] if ride else "Attraction")
+        park_id = (ride["parkId"] if ride else live_park_by_id.get(ride_id)) or ""
+        park_name = PARKS.get(park_id, "Walt Disney World")
+        standby_q = (live.get("queue") or {}).get("STANDBY") or {}
+        wait_raw = standby_q.get("waitTime")
+        posted_wait = int(wait_raw) if isinstance(wait_raw, (int, float)) else None
+
+    timer = await asyncio.to_thread(
+        start_queue_timer,
+        HISTORY_DB,
+        ride_id=ride_id,
+        ride_name=ride_name,
+        park_id=park_id,
+        park_name=park_name,
+        posted_wait_minutes=posted_wait,
+    )
+    await broadcast_sse()
+    return {"timer": timer, "state": await build_state_payload()}
+
+
+@app.post("/api/timers/{ride_id}/finish")
+async def finish_timer(ride_id: str) -> dict[str, Any]:
+    log_entry = await asyncio.to_thread(finish_queue_timer, HISTORY_DB, ride_id)
+    if not log_entry:
+        raise HTTPException(status_code=404, detail="No active timer for this ride")
+    await broadcast_sse()
+    return {"log": log_entry, "state": await build_state_payload()}
+
+
+@app.post("/api/timers/{ride_id}/cancel")
+async def cancel_timer(ride_id: str) -> dict[str, Any]:
+    cancelled = await asyncio.to_thread(cancel_queue_timer, HISTORY_DB, ride_id)
+    if not cancelled:
+        raise HTTPException(status_code=404, detail="No active timer for this ride")
+    await broadcast_sse()
+    return {"cancelled": True, "state": await build_state_payload()}
+
+
+@app.get("/api/ride-logs")
+async def list_ride_logs() -> dict[str, Any]:
+    summary = await asyncio.to_thread(get_ride_logs_summary, HISTORY_DB)
+    logs = await asyncio.to_thread(query_ride_logs, HISTORY_DB, 200)
+    return {"summary": summary, "logs": logs}
+
+
+@app.delete("/api/ride-logs/{log_id}")
+async def remove_ride_log(log_id: int) -> dict[str, Any]:
+    deleted = await asyncio.to_thread(delete_ride_log, HISTORY_DB, log_id)
+    if not deleted:
+        raise HTTPException(status_code=404, detail="Ride log not found")
+    await broadcast_sse()
+    return {"deleted": True, "state": await build_state_payload()}
 
 
 @app.get("/api/backup")

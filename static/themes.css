@@ -422,3 +422,13 @@ body[data-theme]:not([data-theme="carbon"]) .stepper-btn {
   border: 1px solid var(--ed-border);
   color: var(--ed-text);
 }
+
+body[data-theme]:not([data-theme="carbon"]) .recap-log-row {
+  background-color: var(--ed-surface-2);
+  border-color: var(--ed-border);
+  border-radius: calc(var(--ed-radius) - 4px);
+}
+
+body[data-theme]:not([data-theme="carbon"]) .recap-log-meta {
+  color: var(--ed-muted);
+}
