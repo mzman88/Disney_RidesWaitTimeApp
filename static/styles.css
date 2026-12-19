@@ -1182,3 +1182,35 @@ body.is-pocket .queue-timer-banner {
 .cds--g100 .walkon-wait-pill {
   color: #6ee7b7;
 }
+
+/* History Tab: Manual Posted vs Actual Waits */
+#history-manual-waits-section.is-hidden {
+  display: none;
+}
+
+.wait-diff-pill {
+  font-family: var(--cds-font-mono);
+  font-size: 0.75rem;
+  font-weight: 600;
+  padding: 0.1875rem 0.5rem;
+  border-radius: 9999px;
+  white-space: nowrap;
+}
+
+.wait-diff-pill.is-saved {
+  background-color: rgba(16, 185, 129, 0.16);
+  color: #047857;
+}
+
+.wait-diff-pill.is-longer {
+  background-color: rgba(239, 68, 68, 0.15);
+  color: #b91c1c;
+}
+
+.cds--g100 .wait-diff-pill.is-saved {
+  color: #6ee7b7;
+}
+
+.cds--g100 .wait-diff-pill.is-longer {
+  color: #fca5a5;
+}

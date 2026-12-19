@@ -152,6 +152,9 @@ const el = {
   recapHeadline: document.getElementById('recap-headline'),
   recapStatsGrid: document.getElementById('recap-stats-grid'),
   recapLogList: document.getElementById('recap-log-list'),
+  historyManualSection: document.getElementById('history-manual-waits-section'),
+  historyManualStats: document.getElementById('history-manual-stats'),
+  historyManualList: document.getElementById('history-manual-list'),
 };
 
 let activeTab = 'live';
@@ -1445,6 +1448,79 @@ function renderWeatherSummary(summary) {
   }
 }
 
+function renderHistoryManualWaits(manual) {
+  if (!manual || !manual.count) {
+    el.historyManualSection.classList.add('is-hidden');
+    el.historyManualStats.innerHTML = '';
+    el.historyManualList.innerHTML = '';
+    return;
+  }
+
+  el.historyManualSection.classList.remove('is-hidden');
+  el.historyManualStats.innerHTML = '';
+
+  const avgDiff =
+    typeof manual.avgSavedMinutes === 'number'
+      ? manual.avgSavedMinutes >= 0
+        ? `−${manual.avgSavedMinutes} min (faster)`
+        : `+${Math.abs(manual.avgSavedMinutes)} min (longer)`
+      : '--';
+
+  const stats = [
+    { label: 'Times Timed', value: String(manual.count) },
+    {
+      label: 'Avg Posted Wait',
+      value: typeof manual.avgPostedMinutes === 'number' ? `${manual.avgPostedMinutes} min` : '--',
+    },
+    {
+      label: 'Avg Actual Wait',
+      value: typeof manual.avgActualMinutes === 'number' ? `${manual.avgActualMinutes} min` : '--',
+    },
+    { label: 'Avg vs. Posted', value: avgDiff },
+  ];
+
+  for (const s of stats) {
+    const card = document.createElement('div');
+    card.className = 'weather-stat';
+    const lbl = document.createElement('p');
+    lbl.className = 'weather-stat-label';
+    lbl.textContent = s.label;
+    const val = document.createElement('p');
+    val.className = 'weather-stat-value';
+    val.textContent = s.value;
+    card.append(lbl, val);
+    el.historyManualStats.appendChild(card);
+  }
+
+  el.historyManualList.innerHTML = '';
+  for (const log of manual.logs || []) {
+    const row = document.createElement('div');
+    row.className = 'recap-log-row';
+
+    const info = document.createElement('div');
+    const dateLabel = document.createElement('strong');
+    dateLabel.textContent = `${formatChartDate(log.localDate, 'short')} · ${formatTime(log.boardedAt, false)}  `;
+    const meta = document.createElement('span');
+    meta.className = 'recap-log-meta';
+    const postedText =
+      typeof log.postedWaitMinutes === 'number' ? `Posted ${log.postedWaitMinutes} min → ` : '';
+    meta.textContent = `${postedText}Actual ${log.actualWaitMinutes} min`;
+    info.append(dateLabel, meta);
+    row.appendChild(info);
+
+    if (typeof log.postedWaitMinutes === 'number') {
+      const diff = Math.round((log.postedWaitMinutes - log.actualWaitMinutes) * 10) / 10;
+      const badge = document.createElement('span');
+      badge.className = `wait-diff-pill ${diff >= 0 ? 'is-saved' : 'is-longer'}`;
+      badge.textContent =
+        diff >= 0 ? `−${diff}m vs posted` : `+${Math.abs(diff)}m vs posted`;
+      row.appendChild(badge);
+    }
+
+    el.historyManualList.appendChild(row);
+  }
+}
+
 function renderHeatmap(heatmap) {
   el.heatmapBestWindows.innerHTML = '';
   el.heatmapContainer.innerHTML = '';
@@ -1548,6 +1624,7 @@ function renderHistoryCharts(payload) {
 
   renderOperatingWindows(payload.operatingHours);
   renderWeatherSummary(payload.weatherSummary);
+  renderHistoryManualWaits(payload.manualWaitLogs);
   renderHeatmap(payload.heatmap);
 
   // 1. Daily Combo Chart (Wait Time + Optional Typical Day + Temperature + Rain/Storm)

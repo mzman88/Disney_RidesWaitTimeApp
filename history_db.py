@@ -647,6 +647,48 @@ def query_ride_history(
         )
         heatmap = _build_heatmap(conn, ride_id)
 
+        # Manually timed "I'm in line" logs for this ride
+        manual_rows = conn.execute(
+            """
+            SELECT id, local_date, started_at, boarded_at, posted_wait_minutes, actual_wait_minutes
+            FROM ride_logs
+            WHERE ride_id = ?
+            ORDER BY id DESC
+            LIMIT 50
+            """,
+            (ride_id,),
+        ).fetchall()
+
+    manual_logs = [
+        {
+            "id": r["id"],
+            "localDate": r["local_date"],
+            "startedAt": r["started_at"],
+            "boardedAt": r["boarded_at"],
+            "postedWaitMinutes": r["posted_wait_minutes"],
+            "actualWaitMinutes": r["actual_wait_minutes"],
+        }
+        for r in manual_rows
+    ]
+    posted_vals = [
+        float(m["postedWaitMinutes"])
+        for m in manual_logs
+        if isinstance(m["postedWaitMinutes"], (int, float))
+    ]
+    actual_vals = [float(m["actualWaitMinutes"]) for m in manual_logs]
+    diff_vals = [
+        float(m["postedWaitMinutes"]) - float(m["actualWaitMinutes"])
+        for m in manual_logs
+        if isinstance(m["postedWaitMinutes"], (int, float))
+    ]
+    manual_wait_logs = {
+        "count": len(manual_logs),
+        "avgPostedMinutes": round(sum(posted_vals) / len(posted_vals), 1) if posted_vals else None,
+        "avgActualMinutes": round(sum(actual_vals) / len(actual_vals), 1) if actual_vals else None,
+        "avgSavedMinutes": round(sum(diff_vals) / len(diff_vals), 1) if diff_vals else None,
+        "logs": manual_logs,
+    }
+
     weather_summary = compute_weather_summary(
         day_all_rows, weather_series, poll_interval_seconds=poll_interval_seconds
     )
@@ -662,6 +704,7 @@ def query_ride_history(
         "typicalCurve": typical_curve,
         "typicalCurveLabel": typical_label,
         "heatmap": heatmap,
+        "manualWaitLogs": manual_wait_logs,
         "weeklyAverages": weekly_averages,
         "monthlyAverages": monthly_averages,
         "weatherSeries": weather_series,
