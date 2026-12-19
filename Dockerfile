@@ -5,7 +5,7 @@ WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
-COPY app.py history_db.py index.html ./
+COPY app.py history_db.py backfill.py index.html ./
 COPY static/ ./static/
 
 # Vendor exact pinned Carbon CSS & Charts assets inside the image for offline / park Wi-Fi resilience
