@@ -42,7 +42,7 @@ RECORD_ALL_PARK_RIDES=true docker compose up -d
 RECORD_ALL_PARK_RIDES=true DATA_DIR=./data uvicorn app:app --host 0.0.0.0 --port 8000
 ```
 
-> **Storage note:** SQLite runs in WAL mode with a rolling 90-day retention window (`RETENTION_DAYS = 90`). Logging all attractions in watched parks adds roughly ~4–5 MB per day.
+> **Storage note:** SQLite runs in WAL mode with indefinite history retention (no automatic pruning). Logging all attractions across all 4 WDW parks at 1-minute intervals adds roughly ~18–25 MB per day (including indexes).
 
 ---
 

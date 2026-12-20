@@ -11,7 +11,6 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 PARK_TZ = ZoneInfo("America/New_York")
-RETENTION_DAYS = 90
 WEEKDAY_NAMES = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
 
 
@@ -308,19 +307,6 @@ def record_weather(
         conn.commit()
 
 
-def prune_old_history(db_path: Path, days: int = RETENTION_DAYS) -> int:
-    """Delete wait, weather, and operating hours history rows older than `days` days."""
-    cutoff_dt = datetime.now(timezone.utc) - timedelta(days=days)
-    cutoff = cutoff_dt.isoformat()
-    cutoff_date = cutoff_dt.astimezone(PARK_TZ).date().isoformat()
-    with _connect(db_path) as conn:
-        cur = conn.execute("DELETE FROM wait_history WHERE recorded_at < ?", (cutoff,))
-        conn.execute("DELETE FROM weather_history WHERE recorded_at < ?", (cutoff,))
-        conn.execute("DELETE FROM operating_hours_history WHERE local_date < ?", (cutoff_date,))
-        conn.commit()
-        return cur.rowcount
-
-
 def _format_hour_label(hour_24: int) -> str:
     suffix = "AM" if hour_24 < 12 else "PM"
     hour_12 = hour_24 % 12
@@ -413,7 +399,7 @@ def _classify_special_operating_type(op_type: str | None) -> tuple[str | None, s
 
 
 def _build_heatmap(conn: sqlite3.Connection, ride_id: str) -> dict[str, Any]:
-    """Build a 7-day x hour-of-day average wait heatmap from the 90-day archive."""
+    """Build a 7-day x hour-of-day average wait heatmap from the full historical archive."""
     rows = conn.execute(
         """
         SELECT local_date, local_hour, wait_minutes, operating_type

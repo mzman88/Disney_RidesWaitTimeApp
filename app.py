@@ -32,7 +32,6 @@ from history_db import (
     get_active_timers,
     get_ride_logs_summary,
     init_db,
-    prune_old_history,
     query_export_rows,
     query_ride_history,
     query_ride_logs,
@@ -154,7 +153,6 @@ last_poll_at: str | None = None
 last_poll_error: str | None = None
 last_history_recorded_at: datetime | None = None
 last_weather_recorded_at: datetime | None = None
-last_pruned_at: datetime | None = None
 app_state: dict[str, Any] = {}
 sse_subscribers: set[asyncio.Queue[str]] = set()
 session_secret_key: bytes = b""
@@ -681,7 +679,7 @@ async def _fetch_park_live(park_id: str) -> list[dict[str, Any]]:
 
 
 async def poll_all_parks() -> None:
-    global last_poll_at, last_poll_error, last_history_recorded_at, last_pruned_at, last_weather_recorded_at
+    global last_poll_at, last_poll_error, last_history_recorded_at, last_weather_recorded_at
 
     async with poll_lock:
         async with state_lock:
@@ -749,13 +747,6 @@ async def poll_all_parks() -> None:
                 )
                 last_history_recorded_at = now_utc
 
-            if (
-                last_pruned_at is None
-                or (now_utc - last_pruned_at).total_seconds() >= 3600
-            ):
-                await asyncio.to_thread(prune_old_history, HISTORY_DB)
-                last_pruned_at = now_utc
-
             is_open = any_ride_open(
                 rides_snapshot,
                 live_snapshot,
@@ -783,13 +774,11 @@ async def background_poller() -> None:
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
-    global app_state, http_client, last_pruned_at, session_secret_key
+    global app_state, http_client, session_secret_key
     app_state = load_state()
     save_state()
     session_secret_key = load_or_create_session_secret()
     init_db(HISTORY_DB)
-    prune_old_history(HISTORY_DB)
-    last_pruned_at = datetime.now(timezone.utc)
     http_client = httpx.AsyncClient(timeout=15.0)
     task = asyncio.create_task(background_poller())
     try:
